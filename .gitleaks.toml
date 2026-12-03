@@ -1,0 +1,63 @@
+# The one secret-scanner config for gitleaks, shared by every Gateweave repository.
+# gateweave-track keeps a copy with the same bytes: change it here first, then copy it, so that
+# `sha256sum` prints the same value in both. Pinned gitleaks version and checksum: see
+# .github/workflows/secret-scan.yml.
+
+title = "Gateweave secret scan"
+
+[extend]
+# All of gitleaks' built-in rules stay on.
+useDefault = true
+
+# Allow list: keep it short, one rule and one path per entry, with the reason written down.
+# Each entry uses condition = "AND": the path and the exact synthetic finding must both match.
+# Env files that are tracked on purpose (for example apps/web/.env.staging or .env.demo in
+# gateweave-track) are NOT allowed here: a finding in them must fail the scan.
+
+[[allowlists]]
+description = "media-put test: a synthetic filename under a temporary directory, not a credential"
+condition = "AND"
+targetRules = ["generic-api-key"]
+paths = ['''^scripts/media-put/media-put\.test\.mjs$''']
+regexTarget = "secret"
+regexes = ['''^missing\-ssn\-123\-45\-6789\.png$''']
+
+[[allowlists]]
+description = "track unit test: a UUID used as a run key, not a credential"
+condition = "AND"
+targetRules = ["generic-api-key"]
+paths = ['''^apps/web/src/lib/runs\.test\.ts$''']
+regexTarget = "secret"
+regexes = ['''^aed420a5\-84d8\-4328\-90bd\-aee5d899aef7$''']
+
+[[allowlists]]
+description = "growth fixture check (history only): a made-up record key, no provider value"
+condition = "AND"
+targetRules = ["generic-api-key"]
+paths = ['''^fixtures/staging-release-receiver/check\.mjs$''']
+regexTarget = "secret"
+regexes = ['''^3kqabcdefghij$''', '''^3kqabcdefghik$''']
+
+[[allowlists]]
+description = "track unit test: the public RFC 8291 web-push example, not a credential"
+condition = "AND"
+targetRules = ["generic-api-key"]
+paths = ['''^apps/web/src/server/push/webpush\.test\.ts$''']
+regexTarget = "secret"
+regexes = ['''^BTBZMqHH6r4Tts7J_aSIgg$''']
+
+[[allowlists]]
+description = "track unit test: a made-up intake-address key in a stand-in gateway"
+condition = "AND"
+targetRules = ["generic-api-key"]
+paths = ['''^apps/web/src/server/intake-email\.test\.ts$''']
+regexTarget = "secret"
+regexes = ['''^abcdefgh234567qrstuvwxyz23$''']
+
+[[allowlists]]
+description = "track unit test: a short made-up intake-address key, not a provider value"
+condition = "AND"
+targetRules = ["generic-api-key"]
+paths = ['''^apps/web/src/lib/intake-email\.test\.ts$''']
+regexTarget = "secret"
+regexes = ['''^abcdefgh234567qr$''']
