@@ -231,9 +231,12 @@ The machine needs `sbx` signed in (`sbx login`), on the `PATH` or named by `SBX`
 1. **Node 24** (`node --version`), `git`, and `gh` (authenticated: `gh auth login`).
 2. **An agent member in Track**: workspace settings, Agents — create one (for example
    `local-runner`), copy its key (`gwt_…`). It acts as itself, in that one workspace.
-3. **The key in the environment**, never in a file the engine can read:
-   `setx GATEWEAVE_TRACK_RUNNER_KEY "gwt_…"` (Windows) or export it in the shell you start the
-   runner from. The runner refuses to start without it and never passes it to an engine.
+3. **The key outside the engine's reach.** Start the runner from a terminal and enter the key
+   at the hidden prompt, or store it for your Windows user with
+   `node store-track-key.mjs GATEWEAVE_TRACK_RUNNER_KEY` from the repository root. Start the
+   runner without the variable to use either option. For CI and existing setups, `keyEnv`
+   still takes precedence. Set it in the shell or service environment that starts the runner.
+   The runner keeps the key out of its logs and engine environment.
 4. **A configuration**: copy `runner.config.example.mjs` to `runner.config.mjs` next to this file
    (or anywhere; pass `--config`) and fill in your repositories, engines and checks. Keep
    `runner.config.mjs` out of git: it names your machines.
@@ -300,8 +303,10 @@ give the host runner an `OPENAI_API_KEY`. The relay requires the locally install
 The request limit defaults to eight per run. Failed upstream requests consume a slot.
 
 The engine receives `RUNNER_MODEL_BASE_URL` and the temporary `RUNNER_MODEL_TOKEN`. Requests
-can reach only the relay inside the per-run Docker network. The runner forwards Responses
-requests for the configured model from the host. The provider key stays in the runner process.
+can reach only the relay inside the per-run Docker network. Docker receives the token through
+its client environment. Both container-create commands carry the variable name only. The runner
+forwards Responses requests for the configured model from the host. The provider key stays in
+the runner process.
 
 For a Codex image, use this block together in the team's configuration. Docker supplies the
 execution sandbox. The nested Linux workspace sandbox can require user namespaces that the
@@ -375,7 +380,8 @@ Set `TRACK_RUNNER_PNPM_DOCKER_TEST=1` to also exercise pnpm with a local
 
 Covers the environment scrub, the configuration checks, candidate filtering, the prompt
 substitution, check-report parsing, status verification, dry-run quota, worktree reuse, SSE/JSON
-parsing, and the Track MCP client against a fake server (handshake, session header, tools/call,
+parsing, key resolution order and hidden input, relay token handling in Docker arguments,
+and the Track MCP client against a fake server (handshake, session header, tools/call,
 refused key, reconnect after a failed handshake). The review integration test exercises the
 original PR branch and replay protection against a real local Git remote with mocked APIs. The
 gate's tests (`slots.test.mjs`) run on simulated memory and processes: racing contenders, the
@@ -389,6 +395,14 @@ and the runner recording it for each job while still running the job here.
 
 For the first run on a machine, use `--once --dry-run`, then `--once` on a labelled test issue
 in a throwaway repository with the intended Track agent member and GitHub login.
+
+## Upgrade note
+
+Existing configuration files work as-is. On Windows, remove a previously persisted user variable
+with `[Environment]::SetEnvironmentVariable('GATEWEAVE_TRACK_RUNNER_KEY', $null, 'User')` in
+PowerShell, then open a new terminal. On other systems, remove any export of the key from your
+shell startup files. Use the hidden prompt, Windows protected store, or a process-scoped variable
+as described in Setup. Container runs need no configuration change.
 
 ### Scoped run reporting
 

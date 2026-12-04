@@ -24,6 +24,7 @@ import { readReviewState, writeReviewState } from "./review-state.mjs";
 import { adviseRoute, describeRoute } from "./routing.mjs";
 import { CloudUnavailableError, prepareCloud, runCloudEngine } from "./cloud.mjs";
 import { TrackMcp } from "./track.mjs";
+import { resolveTrackKey } from "./track-key.mjs";
 import { claimScopedWork, findScopedWork, inspectScopedWork, replayWorkRunReports, resumeScopedWork } from "./work-runs.mjs";
 
 const execFileAsync = promisify(execFile);
@@ -685,8 +686,7 @@ async function main() {
 		console.log((await inspectScopedWork(config, args.inspectWork)) ?? `No local attempt for ${args.inspectWork}`);
 		return;
 	}
-	const key = process.env[config.track.keyEnv];
-	if (!key) throw new Error(`environment variable ${config.track.keyEnv} is not set (the agent member's Track key)`);
+	const key = await resolveTrackKey({ keyEnv: config.track.keyEnv });
 
 	await mkdir(config.logDir, { recursive: true });
 	const day = new Date().toISOString().slice(0, 10);

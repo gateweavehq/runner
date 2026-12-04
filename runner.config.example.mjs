@@ -1,6 +1,6 @@
 // Example configuration for the local runner. Copy to runner.config.mjs (git-ignored by
 // convention: it names your machines and repositories) and fill in. The Track key itself is NEVER
-// in this file: it is read from the environment variable `keyEnv` names.
+// in this file. Supply it with a hidden terminal prompt, the Windows user store, or `keyEnv`.
 
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -12,9 +12,8 @@ export default {
 	track: {
 		// Track's address, without /mcp.
 		url: "https://track.gateweave.com",
-		// The environment variable holding this agent member's key (made in Track's workspace
-		// settings, Agents page). On Windows the runner reads it from the environment it was
-		// started with; keep it out of every shell profile that engines inherit.
+		// The environment variable for this agent member's Track key. If set, it takes precedence
+		// over the Windows user store and the hidden terminal prompt.
 		keyEnv: "GATEWEAVE_TRACK_RUNNER_KEY",
 	},
 	workspace: "gateweave",
