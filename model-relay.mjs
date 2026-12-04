@@ -185,7 +185,10 @@ export async function startContainerRelay({ docker, cwd, root, name, user, model
 	const container = name + "-relay";
 	const token = model ? randomBytes(32).toString("hex") : "";
 	const redact = (value) => token ? value.replaceAll(token, "[redacted]") : value;
-	const modelEnv = token ? ["--env", `RUNNER_MODEL_TOKEN=${token}`] : [];
+	// Docker copies a name-only --env from the docker CLI's own environment. This keeps the
+	// one-run token out of the host process list; the container still receives it as before.
+	const modelEnv = token ? ["--env", "RUNNER_MODEL_TOKEN"] : [];
+	const relayEnv = token ? { RUNNER_MODEL_TOKEN: token } : {};
 	const packageEnv = packageHandler ? ["--env", "RUNNER_PACKAGES_ENABLED=1"] : [];
 	const packageConcurrency = packageKind === "npm"
 		? "npm_config_maxsockets"
@@ -245,11 +248,12 @@ export async function startContainerRelay({ docker, cwd, root, name, user, model
 			"--security-opt", "no-new-privileges", "--pids-limit", "64", "--memory", "128m",
 			"--mount", mount, ...modelEnv, ...packageEnv, "--entrypoint", "node",
 			"--", imageId, "/relay/relay.cjs",
-		]);
+		], { env: { ...docker.env, ...relayEnv } });
 		attached = attach(docker, container, cwd, modelHandler, packageHandler);
 		await attached.ready;
 		return {
 			network,
+			engineEnv: relayEnv,
 			engineArgs: [
 				...modelEnv,
 				...(model ? ["--env", `RUNNER_MODEL_BASE_URL=${relayUrl}/v1`] : []),

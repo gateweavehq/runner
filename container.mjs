@@ -94,8 +94,12 @@ async function localDocker(cwd) {
 	return {
 		argv,
 		env,
-		async call(args) {
-			return exec(argv[0], [...argv.slice(1), ...args], { cwd, env, timeout: dockerTimeout });
+		async call(args, options = {}) {
+			return exec(argv[0], [...argv.slice(1), ...args], {
+				cwd,
+				env: options.env ?? env,
+				timeout: dockerTimeout,
+			});
 		},
 	};
 }
@@ -191,7 +195,7 @@ export async function runContainerEngine({
 			"--mount", mount, "--workdir", "/workspace", "--env", "HOME=/tmp", "--env", "TMPDIR=/tmp",
 			"--env", "CODEX_HOME=/tmp", ...(relay ? ["--log-driver", "none", ...relay.engineArgs] : []),
 			"--entrypoint", argv[0], "--", imageId, ...argv.slice(1),
-		]);
+		], relay?.engineEnv ? { env: { ...docker.env, ...relay.engineEnv } } : undefined);
 		const outcome = await runProcess({
 			argv: [...docker.argv, "start", "--attach", "--", name],
 			cwd: worktree, env: docker.env, timeoutMs, onStdoutLine,
