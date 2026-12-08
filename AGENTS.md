@@ -24,6 +24,7 @@ gateweave-runner is a local program that works Gateweave Track issues with a loc
 | `slots.mjs`, `slots-cli.mjs` | The local admission gate and its CLI |
 | `routing.mjs` | Routing advice |
 | `review-*.mjs` | Continuing after a GitHub review |
+| `dependency-audit.mjs`, `dependency-audit-policy.json` | Dependency audit gate and exact accepted findings |
 | `*.test.mjs` | Tests, one per module |
 
 ## Commands
@@ -34,6 +35,7 @@ Requirements: Node 24.
 | --- | --- |
 | `npm ci` | Install the one dependency |
 | `npm test` | Run every test with `node --test` |
+| `npm run audit:dependencies` | Run the dependency audit policy gate |
 | `node --test <file>` | Run one test file |
 | `node runner.mjs --once --dry-run` | One poll that changes nothing (needs a config and a key) |
 

@@ -8,7 +8,8 @@
   },
   "scripts": {
     "prepare": "node scripts/secret-scan/install-hook.mjs",
-    "test": "node --test \"*.test.mjs\""
+    "test": "node --test \"*.test.mjs\"",
+    "audit:dependencies": "node dependency-audit.mjs"
   },
   "dependencies": {
     "yaml": "2.9.1"
