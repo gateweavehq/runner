@@ -32,5 +32,11 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm ci
+      # Audit output is not made green by suppression flags: critical findings always fail,
+      # and each accepted high finding must match the exact advisory id and npm dependency
+      # shape in dependency-audit-policy.json. A fixed finding therefore fails until
+      # its stale acceptance is deleted, while any new high path fails as unreviewed exposure.
+      - name: Audit dependency policy
+        run: npm run audit:dependencies
       - name: Run tests
         run: npm test
