@@ -1,247 +1,443 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { readFileSync } from "node:fs";
+import test from "node:test";
 import {
-	evaluateAudit,
-	flattenAuditAdvisories,
-	npmAuditInvocation,
-	runNpmAudit,
+  evaluateAudit,
+  npmAuditInvocation,
+  runNpmAudit,
+  validatePolicy,
 } from "./dependency-audit.mjs";
 
-const emptyPolicy = { version: 1, acceptedHighAdvisories: [] };
-const advisory = ({
-	source = 1106913,
-	name = "lodash",
-	severity = "high",
-	range = "<4.17.21",
-	url = "https://github.com/advisories/GHSA-35jh-r3h4-6jhm",
-	title = "fixture advisory",
-} = {}) => ({
-	source,
-	name,
-	dependency: name,
-	title,
-	url,
-	severity,
-	range,
-});
-const vulnerability = ({
-	name,
-	isDirect = false,
-	via = [],
-	effects = [],
-	nodes = [`node_modules/${name}`],
-	severity = "high",
-	range = "<4.17.21",
-}) => ({ name, severity, isDirect, via, effects, range, nodes, fixAvailable: false });
-const auditOf = (vulnerabilities) => ({ auditReportVersion: 2, vulnerabilities });
-const acceptedEntry = (finding, overrides = {}) => ({
-	id: 1106913,
-	module: "lodash",
-	reason: "fixture acceptance",
-	revisitWhen: "fixture dependency changes",
-	findings: [finding],
-	...overrides,
+const emptyPolicy = () => ({ version: 1, acceptedHighAdvisories: [] });
+const auditMetadata = (vulnerabilities) => {
+  const counts = {
+    info: 0,
+    low: 0,
+    moderate: 0,
+    high: 0,
+    critical: 0,
+    total: 0,
+  };
+  for (const vulnerability of Object.values(vulnerabilities)) {
+    counts[vulnerability.severity] += 1;
+    counts.total += 1;
+  }
+  return { vulnerabilities: counts };
+};
+
+const emptyAudit = () => ({
+  auditReportVersion: 2,
+  vulnerabilities: {},
+  metadata: auditMetadata({}),
 });
 
-test("passes a clean audit and reports moderate findings without gating them", () => {
-	assert.deepEqual(evaluateAudit(auditOf({}), emptyPolicy), {
-		errors: [],
-		counts: { critical: 0, high: 0, moderate: 0, low: 0, info: 0 },
-		acceptedHighCount: 0,
-		acceptedHigh: [],
-	});
-
-	const moderate = evaluateAudit(
-		auditOf({
-			glob: vulnerability({
-				name: "glob",
-				severity: "moderate",
-				via: [advisory({ source: 1251594, name: "glob", severity: "moderate", range: "<=14.0.5" })],
-			}),
-		}),
-		emptyPolicy,
-	);
-	assert.deepEqual(moderate.errors, []);
-	assert.equal(moderate.counts.moderate, 1);
+const lock = () => ({
+  lockfileVersion: 3,
+  packages: {
+    "": { name: "fixture" },
+    "node_modules/parent-lib": { version: "2.0.0" },
+    "node_modules/parent-lib/node_modules/vulnerable-lib": { version: "1.0.1" },
+    "node_modules/vulnerable-lib": { version: "1.0.2", dev: true },
+  },
 });
 
-test("fails an unaccepted high advisory and never accepts a critical advisory", () => {
-	const highAudit = auditOf({
-		lodash: vulnerability({ name: "lodash", isDirect: true, via: [advisory()] }),
-	});
-	assert.match(evaluateAudit(highAudit, emptyPolicy).errors.join("\n"), /unaccepted high advisory: GHSA-35jh-r3h4-6jhm \(1106913, lodash\)/);
-
-	const critical = evaluateAudit(
-		auditOf({
-			lodash: vulnerability({
-				name: "lodash",
-				isDirect: true,
-				severity: "critical",
-				via: [advisory({ severity: "critical" })],
-			}),
-		}),
-		{
-			version: 1,
-			acceptedHighAdvisories: [acceptedEntry({
-				range: "<4.17.21",
-				dev: false,
-				versions: ["4.17.20"],
-				nodes: ["node_modules/lodash"],
-				paths: ["lodash"],
-			})],
-		},
-	);
-	assert.match(critical.errors.join("\n"), /critical advisory is never accepted/);
+const advisoryOne = () => ({
+  source: 1001,
+  name: "vulnerable-lib",
+  dependency: "vulnerable-lib",
+  title: "First fixture advisory",
+  url: "https://github.com/advisories/GHSA-1111-2222-3333",
+  severity: "moderate",
+  cwe: ["CWE-000"],
+  cvss: { score: 5.0, vectorString: "fixture" },
+  range: "<1.0.3",
+});
+const advisoryTwo = () => ({
+  source: 1002,
+  name: "vulnerable-lib",
+  dependency: "vulnerable-lib",
+  title: "Second fixture advisory",
+  url: "https://github.com/advisories/GHSA-4444-5555-6666",
+  severity: "high",
+  cwe: ["CWE-000"],
+  cvss: { score: 7.5, vectorString: "fixture" },
+  range: "<1.0.4",
 });
 
-test("accepts a high advisory only when the exact npm dependency shape matches", () => {
-	const audit = auditOf({
-		lodash: vulnerability({ name: "lodash", isDirect: true, via: [advisory()] }),
-	});
-	const lock = { packages: { "node_modules/lodash": { version: "4.17.20" } } };
-	const exact = {
-		range: "<4.17.21",
-		dev: false,
-		versions: ["4.17.20"],
-		nodes: ["node_modules/lodash"],
-		paths: ["lodash"],
-	};
-	const result = evaluateAudit(audit, {
-		version: 1,
-		acceptedHighAdvisories: [acceptedEntry(exact)],
-	}, lock);
-	assert.deepEqual(result.errors, []);
-	assert.equal(result.acceptedHighCount, 1);
+const policyAdvisoryOne = () => {
+  const advisory = advisoryOne();
+  delete advisory.cwe;
+  delete advisory.cvss;
+  return advisory;
+};
+const policyAdvisoryTwo = () => {
+  const advisory = advisoryTwo();
+  delete advisory.cwe;
+  delete advisory.cvss;
+  return advisory;
+};
 
-	for (const changed of [
-		{ ...exact, range: "<4.17.22" },
-		{ ...exact, dev: true },
-		{ ...exact, versions: ["4.17.21"] },
-		{ ...exact, nodes: ["node_modules/other/node_modules/lodash"] },
-		{ ...exact, paths: ["other > lodash"] },
-	]) {
-		const mismatch = evaluateAudit(audit, {
-			version: 1,
-			acceptedHighAdvisories: [acceptedEntry(changed)],
-		}, lock);
-		assert.match(mismatch.errors.join("\n"), /changed dependency shape/);
-	}
+const instances = () => [
+  {
+    path: "node_modules/parent-lib/node_modules/vulnerable-lib",
+    version: "1.0.1",
+    dev: false,
+    optional: false,
+    devOptional: false,
+    peer: false,
+    hasInstallScript: false,
+  },
+  {
+    path: "node_modules/vulnerable-lib",
+    version: "1.0.2",
+    dev: true,
+    optional: false,
+    devOptional: false,
+    peer: false,
+    hasInstallScript: false,
+  },
+];
+
+const highVulnerability = () => ({
+  name: "vulnerable-lib",
+  severity: "high",
+  isDirect: false,
+  via: [advisoryTwo(), advisoryOne()],
+  effects: ["parent-lib"],
+  range: "<1.0.4",
+  nodes: [
+    "node_modules/vulnerable-lib",
+    "node_modules/parent-lib/node_modules/vulnerable-lib",
+  ],
+  fixAvailable: false,
 });
 
-test("derives transitive dependency paths from npm effects", () => {
-	const audit = auditOf({
-		ellipsize: vulnerability({
-			name: "ellipsize",
-			isDirect: true,
-			severity: "moderate",
-			via: ["tape"],
-			nodes: ["node_modules/ellipsize"],
-		}),
-		tape: vulnerability({
-			name: "tape",
-			severity: "moderate",
-			via: ["glob"],
-			effects: ["ellipsize"],
-			nodes: ["node_modules/tape"],
-		}),
-		glob: vulnerability({
-			name: "glob",
-			via: [advisory({ source: 1251594, name: "glob", severity: "high", range: "<=14.0.5" })],
-			effects: ["tape"],
-			nodes: ["node_modules/glob"],
-		}),
-	});
-	const flattened = flattenAuditAdvisories(audit);
-	assert.equal(flattened.length, 1);
-	assert.deepEqual(flattened[0].paths, ["ellipsize > tape > glob"]);
+const auditWith = (vulnerability) => {
+  const vulnerabilities = { [vulnerability.name]: vulnerability };
+  return {
+    ...emptyAudit(),
+    vulnerabilities,
+    metadata: auditMetadata(vulnerabilities),
+  };
+};
 
-	const exact = {
-		range: "<=14.0.5",
-		dev: false,
-		versions: ["7.2.3"],
-		nodes: ["node_modules/glob"],
-		paths: ["ellipsize > tape > glob"],
-	};
-	const lock = { packages: { "node_modules/glob": { version: "7.2.3" } } };
-	const result = evaluateAudit(audit, {
-		version: 1,
-		acceptedHighAdvisories: [acceptedEntry(exact, { id: 1251594, module: "glob" })],
-	}, lock);
-	assert.deepEqual(result.errors, []);
-
-	const changed = evaluateAudit(audit, {
-		version: 1,
-		acceptedHighAdvisories: [acceptedEntry(
-			{ ...exact, paths: ["ellipsize > glob"] },
-			{ id: 1251594, module: "glob" },
-		)],
-	}, lock);
-	assert.match(changed.errors.join("\n"), /changed dependency shape/);
+const acceptedPolicy = () => ({
+  version: 1,
+  acceptedHighAdvisories: [
+    {
+      module: "vulnerable-lib",
+      reason: "fixture acceptance for an unfixed upstream release",
+      revisitWhen: "upstream publishes a fixed release",
+      isDirect: false,
+      via: [policyAdvisoryOne(), policyAdvisoryTwo()],
+      effects: ["parent-lib"],
+      range: "<1.0.4",
+      instances: instances(),
+    },
+  ],
 });
 
-test("uses the lockfile dev flag conservatively", () => {
-	const audit = auditOf({
-		fixture: vulnerability({
-			name: "fixture",
-			isDirect: true,
-			via: [advisory({ source: 42, name: "fixture" })],
-		}),
-	});
-	const lock = { packages: { "node_modules/fixture": { dev: true, version: "1.2.3" } } };
-	assert.equal(flattenAuditAdvisories(audit, lock)[0].dev, true);
-	assert.deepEqual(flattenAuditAdvisories(audit, lock)[0].versions, ["1.2.3"]);
-	assert.equal(flattenAuditAdvisories(audit, { packages: {} })[0].dev, false);
+test("an empty audit and empty policy pass with zero counts", () => {
+  const result = evaluateAudit(emptyAudit(), lock(), emptyPolicy());
+  assert.deepEqual(result.errors, []);
+  assert.equal(result.counts.critical, 0);
+  assert.equal(result.counts.high, 0);
+  assert.equal(result.acceptedHighCount, 0);
 });
 
-test("fails stale, malformed or duplicated policy acceptances", () => {
-	const stale = evaluateAudit(auditOf({}), {
-		version: 1,
-		acceptedHighAdvisories: [acceptedEntry({
-			range: "<4.17.21",
-			dev: false,
-			versions: ["4.17.20"],
-			nodes: ["node_modules/lodash"],
-			paths: ["lodash"],
-		})],
-	});
-	assert.match(stale.errors.join("\n"), /stale accepted high advisory/);
-
-	assert.deepEqual(evaluateAudit({}, { version: 1 }, undefined).errors, [
-		"dependency audit policy must be version 1 with acceptedHighAdvisories",
-	]);
-	const duplicate = evaluateAudit(auditOf({}), {
-		version: 1,
-		acceptedHighAdvisories: [
-			acceptedEntry({ range: "a", dev: false, versions: ["1"], nodes: ["n"], paths: ["p"] }),
-			acceptedEntry({ range: "a", dev: false, versions: ["1"], nodes: ["n"], paths: ["p"] }),
-		],
-	});
-	assert.match(duplicate.errors.join("\n"), /duplicates accepted advisory/);
+test("the checked-in policy is structurally valid", () => {
+  const policy = JSON.parse(
+    readFileSync(
+      new URL("./dependency-audit-policy.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  assert.deepEqual(validatePolicy(policy), []);
 });
 
-test("runs npm through Node when npm_execpath is a JavaScript shim", () => {
-	assert.deepEqual(npmAuditInvocation({}), { command: "npm", args: ["audit", "--json"] });
-	assert.deepEqual(
-		npmAuditInvocation({ npm_execpath: "C:\\npm\\npm-cli.js", npm_node_execpath: "C:\\node.exe" }),
-		{ command: "C:\\node.exe", args: ["C:\\npm\\npm-cli.js", "audit", "--json"] },
-	);
-	assert.deepEqual(
-		npmAuditInvocation({ npm_execpath: "/usr/bin/npm" }),
-		{ command: "/usr/bin/npm", args: ["audit", "--json"] },
-	);
+test("an exact accepted high vulnerability passes", () => {
+  const result = evaluateAudit(
+    auditWith(highVulnerability()),
+    lock(),
+    acceptedPolicy(),
+  );
+  assert.deepEqual(result.errors, []);
+  assert.equal(result.counts.high, 1);
+  assert.equal(result.acceptedHighCount, 1);
 });
 
-test("parses npm audit JSON from a nonzero vulnerability exit", async () => {
-	const auditJson = JSON.stringify(auditOf({}));
-	const result = await runNpmAudit({
-		env: {},
-		exec(command, args) {
-			assert.equal(command, "npm");
-			assert.deepEqual(args, ["audit", "--json"]);
-			const error = new Error("audit failed");
-			error.stdout = auditJson;
-			throw error;
-		},
-	});
-	assert.deepEqual(result, auditOf({}));
+test("finding, effect and instance order do not matter", () => {
+  const vulnerability = highVulnerability();
+  vulnerability.via.reverse();
+  vulnerability.nodes.reverse();
+  vulnerability.effects = [...vulnerability.effects].reverse();
+  const result = evaluateAudit(
+    auditWith(vulnerability),
+    lock(),
+    acceptedPolicy(),
+  );
+  assert.deepEqual(result.errors, []);
+});
+
+test("an unaccepted high vulnerability fails", () => {
+  const result = evaluateAudit(
+    auditWith(highVulnerability()),
+    lock(),
+    emptyPolicy(),
+  );
+  assert.equal(result.errors.length, 1);
+  assert.match(result.errors[0], /unaccepted high advisory/);
+  assert.match(result.errors[0], /GHSA-1111-2222-3333\+GHSA-4444-5555-6666/);
+});
+
+test("a critical vulnerability is never accepted", () => {
+  const vulnerability = { ...highVulnerability(), severity: "critical" };
+  const result = evaluateAudit(
+    auditWith(vulnerability),
+    lock(),
+    acceptedPolicy(),
+  );
+  assert.ok(
+    result.errors.some((error) =>
+      error.includes("critical advisory is never accepted"),
+    ),
+  );
+});
+
+test("a changed resolved version fails as dependency-shape drift", () => {
+  const policy = acceptedPolicy();
+  policy.acceptedHighAdvisories[0].instances[0].version = "1.0.0";
+  const result = evaluateAudit(auditWith(highVulnerability()), lock(), policy);
+  assert.ok(
+    result.errors.some((error) =>
+      error.includes("accepted high advisory changed dependency shape"),
+    ),
+  );
+});
+
+test("a changed dependency path fails as dependency-shape drift", () => {
+  const policy = acceptedPolicy();
+  policy.acceptedHighAdvisories[0].instances[0].path =
+    "node_modules/other-parent/node_modules/vulnerable-lib";
+  const result = evaluateAudit(auditWith(highVulnerability()), lock(), policy);
+  assert.ok(
+    result.errors.some((error) =>
+      error.includes("accepted high advisory changed dependency shape"),
+    ),
+  );
+});
+
+test("a changed dev flag fails as dependency-shape drift", () => {
+  const policy = acceptedPolicy();
+  policy.acceptedHighAdvisories[0].instances[1].dev = false;
+  const result = evaluateAudit(auditWith(highVulnerability()), lock(), policy);
+  assert.ok(
+    result.errors.some((error) =>
+      error.includes("accepted high advisory changed dependency shape"),
+    ),
+  );
+});
+
+test("a changed optional or peer flag fails as dependency-shape drift", () => {
+  const policy = acceptedPolicy();
+  policy.acceptedHighAdvisories[0].instances[0].optional = true;
+  const result = evaluateAudit(auditWith(highVulnerability()), lock(), policy);
+  assert.ok(
+    result.errors.some((error) =>
+      error.includes("accepted high advisory changed dependency shape"),
+    ),
+  );
+});
+
+test("a new advisory in the same vulnerable module fails closed", () => {
+  const vulnerability = highVulnerability();
+  const extra = policyAdvisoryTwo();
+  extra.source = 1003;
+  extra.url = "https://github.com/advisories/GHSA-7777-8888-9999";
+  vulnerability.via.push(extra);
+  const result = evaluateAudit(
+    auditWith(vulnerability),
+    lock(),
+    acceptedPolicy(),
+  );
+  assert.ok(
+    result.errors.some((error) =>
+      error.includes("accepted high advisory changed dependency shape"),
+    ),
+  );
+});
+
+test("a changed effects shape fails closed", () => {
+  const vulnerability = highVulnerability();
+  vulnerability.effects.push("another-parent");
+  const result = evaluateAudit(
+    auditWith(vulnerability),
+    lock(),
+    acceptedPolicy(),
+  );
+  assert.ok(
+    result.errors.some((error) =>
+      error.includes("accepted high advisory changed dependency shape"),
+    ),
+  );
+});
+
+test("a stale accepted high vulnerability fails", () => {
+  const result = evaluateAudit(emptyAudit(), lock(), acceptedPolicy());
+  assert.equal(result.errors.length, 1);
+  assert.match(result.errors[0], /stale accepted high advisory/);
+});
+
+test("duplicate accepted modules are invalid", () => {
+  const policy = acceptedPolicy();
+  policy.acceptedHighAdvisories.push(
+    structuredClone(policy.acceptedHighAdvisories[0]),
+  );
+  assert.ok(
+    validatePolicy(policy).some((error) =>
+      error.includes("duplicates accepted vulnerability vulnerable-lib"),
+    ),
+  );
+});
+
+test("invalid instance flags are invalid policy", () => {
+  const policy = acceptedPolicy();
+  delete policy.acceptedHighAdvisories[0].instances[0].peer;
+  assert.ok(
+    validatePolicy(policy).some((error) =>
+      error.includes("needs a boolean peer flag"),
+    ),
+  );
+});
+
+test("a missing package-lock node fails closed instead of accepting", () => {
+  const incompleteLock = lock();
+  delete incompleteLock.packages[
+    "node_modules/parent-lib/node_modules/vulnerable-lib"
+  ];
+  const result = evaluateAudit(
+    auditWith(highVulnerability()),
+    incompleteLock,
+    acceptedPolicy(),
+  );
+  assert.ok(
+    result.errors.some((error) =>
+      error.includes("missing from package-lock.json"),
+    ),
+  );
+});
+
+test("an unknown npm audit report version fails closed", () => {
+  const audit = { ...emptyAudit(), auditReportVersion: 3 };
+  const result = evaluateAudit(audit, lock(), emptyPolicy());
+  assert.ok(
+    result.errors.some((error) =>
+      error.includes("npm audit report must be auditReportVersion 2"),
+    ),
+  );
+});
+
+test("metadata that disagrees with the vulnerability objects fails closed", () => {
+  const audit = auditWith(highVulnerability());
+  audit.metadata.vulnerabilities.high = 0;
+  const result = evaluateAudit(audit, lock(), emptyPolicy());
+  assert.ok(
+    result.errors.some((error) =>
+      error.includes("npm audit metadata mismatch for high"),
+    ),
+  );
+});
+
+test("a vulnerability object whose key does not match its module fails closed", () => {
+  const audit = auditWith(highVulnerability());
+  audit.vulnerabilities = { "another-module": highVulnerability() };
+  const result = evaluateAudit(audit, lock(), emptyPolicy());
+  assert.ok(
+    result.errors.some((error) =>
+      error.includes("npm audit metadata mismatch for high"),
+    ),
+  );
+});
+
+test("a mismatched key fails closed even when metadata counts agree", () => {
+  const audit = auditWith(highVulnerability());
+  audit.vulnerabilities = {
+    "another-module": { ...highVulnerability(), severity: "critical" },
+  };
+  for (const severity of Object.keys(audit.metadata.vulnerabilities))
+    audit.metadata.vulnerabilities[severity] = 0;
+  audit.metadata.vulnerabilities.total = 0;
+  const result = evaluateAudit(audit, lock(), emptyPolicy());
+  assert.ok(
+    result.errors.some((error) =>
+      error.includes("key another-module does not match its name"),
+    ),
+  );
+});
+
+test("the audit includes dev, optional and peer dependencies whatever npm's omit setting", () => {
+  const { args } = npmAuditInvocation({});
+  for (const type of ["dev", "optional", "peer"])
+    assert.ok(args.includes(`--include=${type}`));
+});
+
+test("a source advisory worse than its package severity fails closed", () => {
+  const vulnerability = highVulnerability();
+  vulnerability.severity = "moderate";
+  vulnerability.via = [{ ...advisoryTwo(), severity: "critical" }];
+  const result = evaluateAudit(auditWith(vulnerability), lock(), emptyPolicy());
+  assert.ok(
+    result.errors.some((error) =>
+      error.includes(
+        "advisory severity critical exceeds package severity moderate",
+      ),
+    ),
+  );
+});
+
+test("a vulnerabilities array fails closed", () => {
+  const audit = emptyAudit();
+  audit.vulnerabilities = [];
+  const result = evaluateAudit(audit, lock(), emptyPolicy());
+  assert.ok(
+    result.errors.some((error) =>
+      error.includes("npm audit report must contain vulnerabilities"),
+    ),
+  );
+});
+
+test("an unknown vulnerability severity fails closed", () => {
+  const vulnerability = { ...highVulnerability(), severity: "unexpected" };
+  const result = evaluateAudit(auditWith(vulnerability), lock(), emptyPolicy());
+  assert.ok(
+    result.errors.some((error) => error.includes("unknown advisory severity")),
+  );
+});
+
+test("npm audit JSON is still parsed when the command exits nonzero", async () => {
+  const expected = emptyAudit();
+  const exec = async () => {
+    const error = new Error("audit found vulnerabilities");
+    error.stdout = JSON.stringify(expected);
+    throw error;
+  };
+  assert.deepEqual(await runNpmAudit({ exec }), expected);
+});
+
+test("the package manager invocation is shell-free and uses the npm JavaScript entrypoint", () => {
+  const invocation = npmAuditInvocation({
+    npm_execpath: "/tools/npm/bin/npm-cli.js",
+    npm_node_execpath: "/node/bin/node",
+  });
+  assert.deepEqual(invocation, {
+    command: "/node/bin/node",
+    args: [
+      "/tools/npm/bin/npm-cli.js",
+      "audit",
+      "--json",
+      "--include=dev",
+      "--include=optional",
+      "--include=peer",
+    ],
+  });
 });
