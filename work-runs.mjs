@@ -273,29 +273,65 @@ async function localAttempt(config, key, attemptId) {
 }
 
 /** Reads the local evidence without contacting Track or launching work. */
-export async function inspectScopedWork(config, key, attemptId) {
+export async function inspectScopedWorkEvidence(config, key, attemptId) {
 	const attempt = await localAttempt(config, key, attemptId);
-	if (!attempt) return null;
+	if (!attempt) return { key, found: false };
 	const { dir, launch } = attempt;
 	const checkpoint = await read(join(dir, "checkpoint.json"));
 	const checks = await read(join(dir, "checks.json"));
-	const lines = [`${key} · Track attempt ${launch.attemptId}`];
+	const evidence = { key, found: true, attemptId: launch.attemptId, checkout: { recorded: false }, lastCheck: null };
 	if (checkpoint) {
-		lines.push(`Branch ${checkpoint.branch}`, `Base ${checkpoint.baseHead}`);
+		evidence.checkout = {
+			recorded: true,
+			branch: checkpoint.branch,
+			baseHead: checkpoint.baseHead,
+			inspected: false,
+			available: null,
+			status: null,
+			diffStat: null,
+		};
 		const inside = relative(resolve(config.worktreesDir), checkpoint.worktree);
 		if (inside && !isAbsolute(inside) && !inside.startsWith("..") && commit.test(checkpoint.baseHead)) {
+			evidence.checkout.inspected = true;
 			try {
-				const status = (await git(checkpoint.worktree, ["-c", "core.fsmonitor=false", "status", "--short"])).trim();
-				const diff = (await git(checkpoint.worktree, ["diff", "--no-ext-diff", "--no-textconv", "--stat", checkpoint.baseHead, "--"])).trim();
-				lines.push(status || "Clean worktree", diff || "No tracked changes from the recorded base");
+				evidence.checkout.status = (await git(checkpoint.worktree, ["-c", "core.fsmonitor=false", "status", "--short"])).trim();
+				evidence.checkout.diffStat = (await git(checkpoint.worktree, ["diff", "--no-ext-diff", "--no-textconv", "--stat", checkpoint.baseHead, "--"])).trim();
+				evidence.checkout.available = true;
 			} catch {
+				evidence.checkout.available = false;
+			}
+		}
+	}
+	const last = await read(join(dir, "last-check.json")) ?? checks?.findLast((check) => check.passed !== null);
+	if (last) evidence.lastCheck = { name: last.name, passed: last.passed };
+	return evidence;
+}
+
+/** Formats the same local evidence the machine-readable inspection returns. */
+export function formatScopedWorkInspection(evidence) {
+	if (!evidence.found) return `No local attempt for ${evidence.key}`;
+	const lines = [`${evidence.key} · Track attempt ${evidence.attemptId}`];
+	const checkout = evidence.checkout;
+	if (checkout.recorded) {
+		lines.push(`Branch ${checkout.branch}`, `Base ${checkout.baseHead}`);
+		if (checkout.inspected) {
+			if (checkout.available) {
+				lines.push(checkout.status || "Clean worktree", checkout.diffStat || "No tracked changes from the recorded base");
+			} else {
 				lines.push("The worktree is unavailable. Inspect the recorded branch before retrying.");
 			}
 		}
 	} else lines.push("No checkout was recorded");
-	const last = await read(join(dir, "last-check.json")) ?? checks?.findLast((check) => check.passed !== null);
-	lines.push(last ? `Last reported check: ${last.name} (${last.passed ? "passed" : "failed"})` : "No completed check was recorded");
+	lines.push(evidence.lastCheck
+		? `Last reported check: ${evidence.lastCheck.name} (${evidence.lastCheck.passed ? "passed" : "failed"})`
+		: "No completed check was recorded");
 	return lines.join("\n");
+}
+
+/** Reads the local evidence as people have always seen it, or null when there is no attempt. */
+export async function inspectScopedWork(config, key, attemptId) {
+	const evidence = await inspectScopedWorkEvidence(config, key, attemptId);
+	return evidence.found ? formatScopedWorkInspection(evidence) : null;
 }
 
 /** Require the exact approved local checkout and configuration before asking for another attempt. */
