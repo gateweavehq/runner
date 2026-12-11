@@ -18,6 +18,7 @@ import { appendFile, mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { noDna } from "./env.mjs";
 import { formatReport, GIB, samplePeak, SlotsGate, SLOT_DEFAULTS } from "./slots.mjs";
 
 function parseArgs(argv) {
@@ -79,6 +80,17 @@ async function acquire(args) {
 	}
 }
 
+// NO_DNA: status and report print JSON unless --no-json is given.
+function wantsJson(args) {
+	if (args.flags["no-json"] === true) return false;
+	return args.flags.json === true || noDna();
+}
+
+// NO_DNA: an error is one JSON line on stderr; otherwise the text the CLI always printed.
+function failure(message) {
+	console.error(noDna() ? JSON.stringify({ ok: false, error: message }) : message);
+}
+
 async function main() {
 	const args = parseArgs(process.argv.slice(2));
 	switch (args.command) {
@@ -101,7 +113,7 @@ async function main() {
 		case "status": {
 			const gate = gateFrom(args);
 			const status = await gate.status();
-			if (args.flags.json === true) {
+			if (wantsJson(args)) {
 				console.log(JSON.stringify(status, null, 2));
 				return;
 			}
@@ -126,7 +138,7 @@ async function main() {
 		case "report": {
 			const gate = gateFrom(args);
 			const report = await gate.report({ since: typeof args.flags.since === "string" ? args.flags.since : null });
-			console.log(args.flags.json === true ? JSON.stringify(report, null, 2) : formatReport(report));
+			console.log(wantsJson(args) ?JSON.stringify(report, null, 2) : formatReport(report));
 			return;
 		}
 		case "peak": {
@@ -148,14 +160,14 @@ async function main() {
 			return;
 		}
 		default:
-			console.error("usage: slots-cli.mjs acquire|attach|release|status|report|peak|reap (see the header)");
+			failure("usage: slots-cli.mjs acquire|attach|release|status|report|peak|reap (see the header)");
 			process.exitCode = 2;
 	}
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
 	main().catch((error) => {
-		console.error(`slots: ${error.message}`);
+		failure(`slots: ${error.message}`);
 		process.exit(1);
 	});
 }

@@ -57,3 +57,8 @@ export function buildEnv({ baseEnv = process.env, pass = [], set = {} } = {}) {
 }
 
 export { baseUpper };
+
+/** NO_DNA (https://no-dna.org): set and not empty means the operator is not a human. */
+export function noDna(env = process.env) {
+	return typeof env.NO_DNA === "string" && env.NO_DNA !== "";
+}
