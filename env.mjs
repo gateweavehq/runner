@@ -62,3 +62,18 @@ export { baseUpper };
 export function noDna(env = process.env) {
 	return typeof env.NO_DNA === "string" && env.NO_DNA !== "";
 }
+
+/**
+ * Splits the output flags from the other arguments. JSON mode is on with `--json`, or with
+ * NO_DNA unless `--no-json` is given. The two explicit flags conflict: guessing which one the
+ * caller meant would make the machine contract depend on argument order.
+ */
+export function outputMode(argv, env = process.env) {
+	const jsonFlag = argv.includes("--json");
+	const noJsonFlag = argv.includes("--no-json");
+	if (jsonFlag && noJsonFlag) throw new Error("use either --json or --no-json, not both");
+	return {
+		json: jsonFlag || (noDna(env) && !noJsonFlag),
+		rest: argv.filter((arg) => arg !== "--json" && arg !== "--no-json"),
+	};
+}

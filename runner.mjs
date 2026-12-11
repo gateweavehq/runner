@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { loadConfig } from "./config.mjs";
 import { runContainerEngine } from "./container.mjs";
-import { buildEnv } from "./env.mjs";
+import { buildEnv, noDna, outputMode } from "./env.mjs";
 import { containerGitEnv, ensureWorktree, git, removeWorktree } from "./git.mjs";
 import { creatorAllowed, ownerOrAdminEmails, pickCandidates, statusMatches } from "./pick.mjs";
 import { engineArgv, parseCheckReports, runProcess } from "./process.mjs";
@@ -25,7 +25,7 @@ import { adviseRoute, describeRoute } from "./routing.mjs";
 import { CloudUnavailableError, prepareCloud, runCloudEngine } from "./cloud.mjs";
 import { TrackMcp } from "./track.mjs";
 import { resolveTrackKey } from "./track-key.mjs";
-import { claimScopedWork, findScopedWork, inspectScopedWork, replayWorkRunReports, resumeScopedWork } from "./work-runs.mjs";
+import { claimScopedWork, findScopedWork, inspectScopedWork, inspectScopedWorkEvidence, formatScopedWorkInspection, replayWorkRunReports, resumeScopedWork } from "./work-runs.mjs";
 
 const execFileAsync = promisify(execFile);
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -166,7 +166,7 @@ export class Runner {
 		const board = await this.track.call("get_workspace", { workspace });
 		if (!creatorAllowed(detail, ownerOrAdminEmails(board))) throw new Error(`${key}: the issue creator is not an owner or admin`);
 		this.log(await inspectScopedWork(this.config, key, attemptId));
-		await this.run({ teamKey, team, detail, resume });
+		return this.run({ teamKey, team, detail, resume });
 	}
 
 	#reviewStateKey(teamKey, key) {
@@ -208,7 +208,7 @@ export class Runner {
 		if (this.dryRun) {
 			this.log(`${key}: dry run — would ${resume ? "check the retained checkout and request a new attempt" :
 				followup ? "follow up on the existing PR" : "claim, run the engine and open a PR"}`);
-			return;
+			return { state: "dry-run", key };
 		}
 
 		// Track can hold a status change as a proposal (its proposals.ts): update_issue may answer
@@ -239,7 +239,7 @@ export class Runner {
 			});
 			if (!admission.admitted) {
 				this.log(`${key}: the admission gate holds it — ${admission.reason}`);
-				return;
+				return { state: "held", key };
 			}
 			if (admission.advisory) this.log(`${key}: advise — enforce would hold it: ${admission.advisory.reason}`);
 			slotClaim = admission.claim;
@@ -257,7 +257,7 @@ export class Runner {
 				scoped = await claimScopedWork({
 					config: this.config, team, key, track: this.track, log: this.log, request: work.scopedRequest, resume,
 				});
-				if (!scoped) return;
+				if (!scoped) return { state: "not-registered", key };
 				if (slotClaim) {
 					await this.slots.linkAttempt(slotClaim.id, scoped.attemptId).catch((error) =>
 						this.log(`${key}: could not note the Track attempt on the slot claim: ${error.message}`));
@@ -276,14 +276,14 @@ export class Runner {
 					if (!(error instanceof CloudUnavailableError)) throw error;
 					this.log(`${key}: ${error.message}; it waits, and it does not run on this host`);
 					await scoped?.wait("Waiting for Docker Cloud", error.budget ? "budget-limit" : "retry", error.message);
-					return;
+					return { state: "waiting", key };
 				}
 			}
 			if (resume) worktree = resume.checkpoint.worktree;
 			claimed = await this.claimIssue({ key, team, branch, machine, followup, scoped });
 			if (!claimed) {
 				await scoped?.report("failed", "Track did not approve the issue's status change");
-				return;
+				return { state: "not-claimed", key };
 			}
 			await scoped?.report("running", `${who} started`);
 			if (followup) {
@@ -311,20 +311,25 @@ export class Runner {
 			await scoped?.report(completed ? "passed" : "failed",
 				completed ? `${who} finished` : "A required check did not pass", outcome.prUrl);
 			terminalReported = true;
-			if (completed) await this.#finish({ key, team, detail, outcome, machine, started, scoped });
-			else {
-				const missed = (outcome.checks ?? []).filter((check) => check.passed !== true)
-					.map((check) => `${check.name} (${check.passed === false ? "failed" : "not reported"})`);
-				await this.#fail({ key, team, followup, scoped, error: new Error(`a required check did not pass: ${missed.join(", ")}`) });
+			if (completed) {
+				await this.#finish({ key, team, detail, outcome, machine, started, scoped });
+				return { state: "completed", key, prUrl: outcome.prUrl ?? null };
 			}
+			const missed = (outcome.checks ?? []).filter((check) => check.passed !== true)
+				.map((check) => `${check.name} (${check.passed === false ? "failed" : "not reported"})`);
+			await this.#fail({ key, team, followup, scoped, error: new Error(`a required check did not pass: ${missed.join(", ")}`) });
+			return { state: "failed", key };
 		} catch (error) {
 			if (scoped && !terminalReported) {
 				await scoped.report("failed", `The ${runnerNoun(team)} could not finish`).catch(() => {
 					this.log(`${key}: could not save the failure report`);
 				});
 			}
-			if (claimed) await this.#fail({ key, team, error, followup, scoped });
-			else throw error;
+			if (claimed) {
+				await this.#fail({ key, team, error, followup, scoped });
+				return { state: "failed", key };
+			}
+			throw error;
 		} finally {
 			const clean = claimed && (!scoped || completed);
 			if (clean && (!followup || reviewDir) && (team.isolation !== "container" || containerOptions)) {
@@ -679,12 +684,51 @@ const checkMark = (c) => (c.passed === null ? "not reported" : c.passed ? "passe
 const tail = (r) => (r.stdout ?? "").trim().split("\n").slice(-20).join("\n");
 const tailErr = (r) => (r.stderr ?? "").trim().split("\n").slice(-10).join("\n");
 
-async function main() {
-	const args = parseArgs(process.argv.slice(2));
+function machineRunOutcome(outcome) {
+	if (!outcome) return null;
+	const result = { state: outcome.state };
+	if (outcome.prUrl) result.prUrl = outcome.prUrl;
+	return result;
+}
+
+/** One service poll, shared by the service loop and the terminal `--once` operation. */
+export async function pollOnce(runner, { log = () => {} } = {}) {
+	await runner.replayReports();
+	if (runner.paused()) {
+		log(`paused: ${runner.config.pauseFile} exists`);
+		return { outcome: "paused", issue: null, run: null };
+	}
+	if ((await runner.dailyCount()) >= runner.config.dailyLimit) {
+		log(`daily limit ${runner.config.dailyLimit} reached`);
+		return { outcome: "daily-limit", issue: null, run: null };
+	}
+	const work = await runner.findWork();
+	if (!work) {
+		log("nothing assigned");
+		return { outcome: "no-work", issue: null, run: null };
+	}
+	// The pickup count moves inside run(), once the claim is verified and never on a dry run.
+	const run = await runner.run(work);
+	return { outcome: "work", issue: work.detail?.key ?? null, run: machineRunOutcome(run) };
+}
+
+function oneShotMachineRequested(argv, env = process.env) {
+	const oneShot = argv.includes("--once") || argv.includes("--inspect-work") || argv.includes("--resume-work");
+	return oneShot && (argv.includes("--json") || (noDna(env) && !argv.includes("--no-json")));
+}
+
+export async function main(argv = process.argv.slice(2), { env = process.env } = {}) {
+	const output = outputMode(argv, env);
+	const args = parseArgs(output.rest);
+	const oneShot = Boolean(args.once || args.inspectWork || args.resumeWork);
+	const machine = output.json && oneShot;
 	const config = await loadConfig(args.config);
 	if (args.inspectWork) {
-		console.log((await inspectScopedWork(config, args.inspectWork)) ?? `No local attempt for ${args.inspectWork}`);
-		return;
+		const evidence = await inspectScopedWorkEvidence(config, args.inspectWork);
+		const result = { ok: true, command: "inspect-work", ...evidence };
+		if (machine) console.log(JSON.stringify(result));
+		else console.log(formatScopedWorkInspection(evidence));
+		return { code: 0, result };
 	}
 	const key = await resolveTrackKey({ keyEnv: config.track.keyEnv });
 
@@ -693,7 +737,9 @@ async function main() {
 	const logFile = join(config.logDir, `runner-${day}.log`);
 	const log = (message) => {
 		const line = `[${new Date().toISOString()}] ${message}`;
-		console.log(line);
+		// In machine mode stdout belongs to the one terminal object. Operational detail is
+		// still in the daily log; service mode is outside the one-shot contract and is unchanged.
+		if (!machine) console.log(line);
 		appendFile(logFile, `${line}\n`).catch(() => {});
 	};
 
@@ -723,37 +769,44 @@ async function main() {
 		if (runner.paused()) throw new Error(`paused: ${config.pauseFile} exists`);
 		if ((await runner.dailyCount()) >= config.dailyLimit) throw new Error(`daily limit ${config.dailyLimit} reached`);
 		await runner.replayReports();
-		await runner.resumeWork(args.resumeWork.key, args.resumeWork.attemptId);
-		return;
+		const run = await runner.resumeWork(args.resumeWork.key, args.resumeWork.attemptId);
+		const result = {
+			ok: true,
+			command: "resume-work",
+			issue: args.resumeWork.key,
+			attemptId: args.resumeWork.attemptId,
+			run: machineRunOutcome(run),
+		};
+		if (machine) console.log(JSON.stringify(result));
+		return { code: 0, result };
 	}
 
+	let onceResult = null;
 	for (;;) {
 		try {
-			await runner.replayReports();
-			if (runner.paused()) {
-				log(`paused: ${config.pauseFile} exists`);
-			} else if ((await runner.dailyCount()) >= config.dailyLimit) {
-				log(`daily limit ${config.dailyLimit} reached`);
-			} else {
-				const work = await runner.findWork();
-				if (work) {
-					// The pickup count moves inside run(), once the claim is verified and never on a dry run.
-					await runner.run(work);
-				} else {
-					log("nothing assigned");
-				}
+			const outcome = await pollOnce(runner, { log });
+			if (args.once) {
+				onceResult = { ok: true, command: "poll", once: true, dryRun: args.dryRun, ...outcome };
 			}
 		} catch (error) {
 			log(`poll failed: ${error.message}`);
+			if (args.once) {
+				onceResult = { ok: false, command: "poll", once: true, dryRun: args.dryRun, error: error.message };
+			}
 		}
 		if (args.once) break;
 		await sleep(config.pollSeconds * 1000);
 	}
+	if (machine) console.log(JSON.stringify(onceResult));
+	return { code: onceResult?.ok === false ? 1 : 0, result: onceResult };
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-	main().catch((error) => {
-		console.error(`runner: ${error.message}`);
+	main(process.argv.slice(2)).then(({ code }) => {
+		if (code) process.exitCode = code;
+	}, (error) => {
+		const machine = oneShotMachineRequested(process.argv.slice(2));
+		console.error(machine ? JSON.stringify({ ok: false, error: error.message }) : `runner: ${error.message}`);
 		process.exit(1);
 	});
 }
