@@ -7,6 +7,7 @@ import { mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
+import { noDna } from "./env.mjs";
 
 const execFileAsync = promisify(execFile);
 const KEY_ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -77,7 +78,10 @@ export async function writeWindowsStoreKey({ storeName, key, homeDir = homedir()
 }
 
 /** Reads one secret line from a terminal without echoing it. Never writes the value anywhere. */
-export function promptSecret({ input = process.stdin, output = process.stderr, label = "Track key" } = {}) {
+export function promptSecret({ input = process.stdin, output = process.stderr, label = "Track key", env = process.env } = {}) {
+	if (noDna(env)) {
+		return Promise.reject(new Error("NO_DNA is set: a non-human operator cannot type the Track key. Give it in its environment variable, or on Windows in the per-user store (a human runs store-track-key.mjs)"));
+	}
 	if (!input.isTTY || typeof input.setRawMode !== "function") {
 		return Promise.reject(new Error("the Track key needs its environment variable, its per-user store, or an interactive terminal"));
 	}

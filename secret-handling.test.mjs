@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { startContainerRelay } from "./model-relay.mjs";
-import { resolveTrackKey, trackKeyStoreName, writeWindowsStoreKey } from "./track-key.mjs";
+import { promptSecret, resolveTrackKey, trackKeyStoreName, writeWindowsStoreKey } from "./track-key.mjs";
 
 test("the runner key environment variable still wins", async () => {
 	const key = await resolveTrackKey({
@@ -168,5 +168,52 @@ test("the relay token reaches Docker by environment, never by a command-line val
 		assert.equal(relay.engineArgs[engineNameIndex - 1], "--env");
 	} finally {
 		await relay?.close();
+	}
+});
+
+function fakeTty() {
+	const handlers = new Map();
+	return {
+		isTTY: true,
+		setRawMode() {},
+		resume() {},
+		pause() {},
+		on(name, fn) {
+			handlers.set(name, fn);
+		},
+		off(name) {
+			handlers.delete(name);
+		},
+		send(text) {
+			handlers.get("data")?.(Buffer.from(text));
+		},
+	};
+}
+
+function fakeOutput() {
+	const written = [];
+	return { written, write: (text) => written.push(text) };
+}
+
+test("promptSecret under NO_DNA refuses on a terminal and writes nothing", async () => {
+	const input = fakeTty();
+	const output = fakeOutput();
+	const pending = promptSecret({ input, output, env: { NO_DNA: "1" } });
+	input.send("typed\n"); // were it to prompt anyway, this settles it instead of hanging
+	await assert.rejects(
+		pending,
+		(error) => /non-human operator/.test(error.message) && /environment variable/.test(error.message) && /store-track-key\.mjs/.test(error.message),
+	);
+	assert.deepEqual(output.written, []);
+});
+
+test("promptSecret without NO_DNA, or with it empty, still prompts", async () => {
+	for (const env of [{}, { NO_DNA: "" }]) {
+		const input = fakeTty();
+		const output = fakeOutput();
+		const pending = promptSecret({ input, output, env });
+		assert.match(output.written[0], /Track key \(input hidden\)/);
+		input.send("secret-value\n");
+		assert.equal(await pending, "secret-value");
 	}
 });

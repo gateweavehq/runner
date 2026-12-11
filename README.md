@@ -366,6 +366,22 @@ requires the success report before publishing. The engine runs the checks as its
 reports each as `RUNNER-CHECK: <name> = pass|fail`. The pull request shows missing check reports
 as "not reported". The engine's session timeout covers setup, editing and checks.
 
+## For AI agents (NO_DNA)
+
+[NO_DNA](https://no-dna.org) is one environment variable meaning the operator is not a human.
+When `NO_DNA` is set and not empty:
+
+- The hidden key prompt (`track-key.mjs`, used by `store-track-key.mjs` and as the runner's last
+  fallback) refuses before writing anything, even on a terminal. Give the Track key in its
+  environment variable or, on Windows, in the per-user store (a human runs `store-track-key.mjs`).
+- `slots-cli.mjs status` and `report` print JSON as if `--json` were given; `--no-json` brings
+  the text form back.
+- Any error `slots-cli.mjs` prints is one JSON line on stderr, `{"ok":false,"error":"..."}`, with
+  the exit code it always had.
+- The runner prints no colours or spinners, with or without it.
+
+Explicit flags win over it, and it never stands for "yes". Without it nothing changes.
+
 ## Tests
 
 ```
