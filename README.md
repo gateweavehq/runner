@@ -380,7 +380,32 @@ When `NO_DNA` is set and not empty:
   the exit code it always had.
 - The runner prints no colours or spinners, with or without it.
 
-Explicit flags win over it, and it never stands for "yes". Without it nothing changes.
+Explicit flags take precedence over `NO_DNA`. Setting it never authorizes an action.
+
+### One-shot runner output
+
+`--once` (including `--dry-run`), `--inspect-work` and `--resume-work` print one terminal
+JSON object on stdout when `NO_DNA` is set or `--json` is passed. Use `--no-json` for text.
+Passing both output flags is a usage error in `runner.mjs`. Progress messages stay in the daily
+log in JSON mode. The continuous polling service keeps its text output.
+
+- `--once` uses `command: "poll"`. A completed poll reports `outcome` as `paused`, `daily-limit`,
+  `no-work` or `work`. For `work`, read the `issue` and `run.state` fields. The `dryRun` boolean
+  shows whether the command was run with `--dry-run`.
+- `--inspect-work` uses `command: "inspect-work"`. Read `found` to tell whether local evidence
+  exists. A found attempt includes its ID, checkout evidence and the last reported check when
+  available. This command can run without a Track key.
+- `--resume-work` uses `command: "resume-work"` and reports the issue, prior attempt ID and run
+  result. Read `run.state` to tell what happened to the resumed work.
+
+`run.state` can be `dry-run`, `held`, `not-registered`, `waiting`, `not-claimed`, `completed` or
+`failed`. A completed run can include `prUrl`. `ok: true` and exit 0 mean the command returned a
+result. A claimed run can still report `run.state: "failed"`. Always check the nested state when
+there is a run.
+
+A caught poll error in `--once` exits 1 and reports `ok: false` on stdout in JSON mode. An error
+that reaches the command entry point, such as an invalid argument or a config load failure, exits
+1 and writes its JSON error to stderr. Read the exit code and the appropriate stream.
 
 ## Tests
 
