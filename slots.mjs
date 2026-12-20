@@ -39,9 +39,9 @@ export const SLOT_DEFAULTS = {
 	mode: "advise", // "advise" admits as today and only logs what it would have decided
 };
 
-export const CLASSES = ["heavy", "light"];
+const CLASSES = ["heavy", "light"];
 
-export class SlotsError extends Error {}
+class SlotsError extends Error {}
 
 // --- Probes: memory and processes, injectable so tests never touch the real host. ---
 
@@ -64,7 +64,7 @@ export function parseMeminfo(text) {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** The host's memory: `os.freemem()` is the available figure on Windows and Linux. */
-export function osProbe() {
+function osProbe() {
 	let commitCache = { at: 0, value: null };
 	return async () => {
 		const availableBytes = freemem();
@@ -108,7 +108,7 @@ export function osProbe() {
  * Windows answers through one CIM query; Linux reads /proc (start time = boot time + the
  * process's start ticks, USER_HZ is 100 on every platform Node supports).
  */
-export function osProcessTable() {
+function osProcessTable() {
 	if (process.platform === "win32") return windowsProcessTable;
 	return linuxProcessTable;
 }
