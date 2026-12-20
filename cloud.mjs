@@ -42,7 +42,7 @@ export class CloudUnavailableError extends Error {
 }
 
 /** `sbx` as a function of its arguments, so tests never reach Docker. */
-export function sbxCli(executable = process.env.SBX || "sbx") {
+function sbxCli(executable = process.env.SBX || "sbx") {
 	return async (args, { timeoutMs = 5 * 60_000 } = {}) => {
 		const { stdout } = await execFileAsync(executable, ["--cloud", ...args], {
 			timeout: timeoutMs,

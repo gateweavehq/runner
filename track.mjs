@@ -1,7 +1,7 @@
 // A minimal MCP Streamable HTTP client, enough for Track's /mcp: initialize, then tools/call.
 // No dependencies. Node 24. Responses may be plain JSON or server-sent events; both are read.
 
-export class TrackError extends Error {
+class TrackError extends Error {
 	constructor(message, { status, code } = {}) {
 		super(message);
 		this.status = status;

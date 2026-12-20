@@ -27,7 +27,7 @@ function keyStoreFile(storeName, homeDir) {
 }
 
 /** Reads a key sealed for the current Windows user. Returns undefined when it cannot be read. */
-export async function readWindowsStoreKey({
+async function readWindowsStoreKey({
 	storeName,
 	homeDir = homedir(),
 	execFileImpl = execFileAsync,

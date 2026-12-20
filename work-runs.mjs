@@ -16,7 +16,7 @@ function stateRoot(config) {
 	return join(config.stateDir, "work-runs", scope);
 }
 
-export function githubRepository(remote) {
+function githubRepository(remote) {
 	const match = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([a-z0-9-]+\/[a-z0-9_.-]+)$/i.exec(remote.trim());
 	return match?.[1].replace(/\.git$/i, "").toLowerCase() ?? null;
 }
@@ -56,7 +56,7 @@ function capabilities(team) {
 }
 
 /** Who claims this team's work in Track: the local runner, or a Docker Cloud run. */
-export function executorOf(team) {
+function executorOf(team) {
 	return team.isolation === "cloud" ? "cloud" : "local-runner";
 }
 
