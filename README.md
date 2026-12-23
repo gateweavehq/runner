@@ -262,6 +262,11 @@ node runner.mjs                    # poll forever (Ctrl-C stops; the current iss
 - **Logs**: `logDir/runner-<date>.log` plus stdout.
 - **Worktrees**: `worktreesDir/<ISSUE-KEY>`, removed after each run; the branch (`runner/<key>`)
   preserves the issue's commits. A retry can publish those commits with a clean worktree.
+  When the engine exits non-zero or times out in `worktree` mode, its uncommitted edits are kept
+  as a local commit on that branch (marked `Runner-Partial: yes`, never pushed), the issue's
+  comment names the branch, and the next attempt starts from it. An attempt that adds nothing on
+  top of such a commit opens no pull request. Container jobs still drop a failed run's edits:
+  they are applied only after the run's checks.
 
 ## The engine's environment
 

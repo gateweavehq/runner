@@ -586,6 +586,71 @@ if (mode !== "missing-report") console.log("RUNNER-SETUP: pass");
 	}
 });
 
+test("a failed or timed-out engine's edits are kept on the local branch, continued and published only when finished", async (t) => {
+	const tmp = await mkdtemp(join(tmpdir(), "runner-partial-"));
+	t.after(() => rm(tmp, { recursive: true, force: true }));
+	const { repo, remote, gitc } = await createBareRepo(tmp);
+	const engine = join(tmp, "engine.mjs");
+	await writeFile(engine, `
+import { existsSync, writeFileSync } from "node:fs";
+const [mode] = process.argv.slice(2);
+if (mode === "fail") { writeFileSync("partial.txt", "half\\n"); process.exit(3); }
+if (mode === "hang") { writeFileSync("slow.txt", "started\\n"); setInterval(() => {}, 1000); }
+else if (!existsSync("partial.txt")) { console.error("the retry did not start from the partial work"); process.exit(9); }
+else if (mode === "finish") writeFileSync("done.txt", "done\\n");
+`);
+	const track = fakeTrackForClaim("In Progress");
+	const ghCalls = [];
+	const prUrl = "https://github.example/repo/pull/3";
+	const runner = new Runner(runnerConfig(tmp), {
+		track,
+		log: () => {},
+		async runGh(executable, args) {
+			ghCalls.push(args);
+			return { stdout: args[1] === "list" ? "[]" : prUrl };
+		},
+	});
+	const run = (mode, key = "ENG-6", minutes = 1) => runner.run({
+		teamKey: "ENG",
+		team: {
+			...claimTeam, repo, base: "main", remote: "origin", engineTimeoutMinutes: minutes,
+			todoStatus: "Todo", reviewStatus: "In Review",
+			engine: { command: [process.execPath, engine, mode, "{prompt}"] },
+		},
+		detail: { key, title: "Partial" },
+	});
+	// The fake board keeps every issue In Progress, so each final move adds a proposal note; skip it.
+	const lastComment = () => track.calls.filter(([name, args]) => name === "add_comment" && !/waiting as a proposal/.test(args.body)).at(-1)[1].body;
+	const branch = "refs/heads/runner/eng-6";
+
+	// A non-zero exit: the edit is committed locally, nothing is pushed, the comment names the branch.
+	assert.equal((await run("fail")).state, "failed");
+	assert.match(lastComment(), /engine exited 3/);
+	assert.match(lastComment(), /partial work is kept in a local commit on branch `runner\/eng-6`/);
+	assert.equal(await gitc(["show", `${branch}:partial.txt`]), "half");
+	assert.match(await gitc(["log", "-1", "--format=%B", branch]), /Runner-Partial: yes/);
+	assert.equal(await gitc(["for-each-ref", "--format=%(refname)", branch], remote), "");
+	await assert.rejects(stat(join(tmp, "wt", "ENG-6")), { code: "ENOENT" });
+
+	// A retry starts from the partial work; finishing with nothing new does not publish it.
+	const noChange = await run("check");
+	assert.equal(noChange.state, "completed");
+	assert.equal(noChange.prUrl, null);
+	assert.match(lastComment(), /No pull request: the branch holds only partial work/);
+	assert.equal(ghCalls.length, 0);
+
+	// A retry that finishes the work publishes both commits.
+	assert.equal((await run("finish")).prUrl, prUrl);
+	assert.equal(await gitc(["show", `${branch}:done.txt`], remote), "done");
+	assert.equal(await gitc(["show", `${branch}:partial.txt`], remote), "half");
+
+	// A timeout keeps its edits the same way.
+	assert.equal((await run("hang", "ENG-7", 0.02)).state, "failed");
+	assert.match(lastComment(), /engine timed out/);
+	assert.match(lastComment(), /`runner\/eng-7`/);
+	assert.equal(await gitc(["show", "refs/heads/runner/eng-7:slow.txt"]), "started");
+});
+
 test("run publishes successful offline container changes and drops failed edits", {
 	skip: process.env.TRACK_RUNNER_DOCKER_TEST !== "1" && "requires Docker and a locally installed node:24-bookworm-slim image",
 }, async (t) => {
