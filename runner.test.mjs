@@ -148,7 +148,7 @@ test("validateConfig accepts only supported container package registries", () =>
 			},
 		},
 	});
-	for (const packages of ["npm", "pnpm"]) {
+	for (const packages of ["npm", "pnpm", "bun"]) {
 		assert.equal(validateConfig(config(packages)).teams.ENG.container.packages, packages);
 	}
 	for (const packages of ["yarn", "auto", "", true]) {

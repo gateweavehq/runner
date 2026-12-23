@@ -126,7 +126,7 @@ export async function runContainerEngine({
 	await assertClean(worktree, head, hostEnv);
 	let packageOptions;
 	if (packages) {
-		const lockfile = packages.kind === "npm" ? "package-lock.json" : "pnpm-lock.yaml";
+		const lockfile = { npm: "package-lock.json", pnpm: "pnpm-lock.yaml", bun: "bun.lock" }[packages.kind];
 		const entry = await git(worktree, ["ls-tree", head, "--", lockfile], { env: hostEnv });
 		if (!/^100(?:644|755) blob [a-f0-9]+\t/.test(entry)) {
 			throw new Error(`package relay requires a committed ${lockfile} file at the repository root`);
