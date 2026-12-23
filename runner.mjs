@@ -8,7 +8,7 @@ import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { appendFile, mkdir, mkdtemp, readFile, rename, rm, rmdir, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { hostname, tmpdir } from "node:os";
+import { constants as osConstants, hostname, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -49,11 +49,11 @@ function parseArgs(argv) {
 	return args;
 }
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const reviewPrUrl = /^https:\/\/github\.com\/([a-z0-9-]+\/[a-z0-9_.-]+)\/pull\/([1-9][0-9]*)$/i;
 
 export class Runner {
 	#peakSampling = null;
+	#stop = new AbortController();
 
 	constructor(config, {
 		track, log, dryRun = false, now = () => new Date(), runGh = execFileAsync, modelFetch, packageFetch,
@@ -341,6 +341,19 @@ export class Runner {
 		}
 	}
 
+	/**
+	 * Asks the runner to stop (SIGINT or SIGTERM): a running engine's process tree is killed,
+	 * and the current job then fails the usual way, so its issue is commented on and moved back,
+	 * its worktree removed and its slot claim released. No new job starts.
+	 */
+	stop(reason) {
+		if (!this.#stop.signal.aborted) this.#stop.abort(reason);
+	}
+
+	get stopping() {
+		return this.#stop.signal.aborted;
+	}
+
 	async replayReports() {
 		if (!this.dryRun && Object.values(this.config.teams).some((team) => team.workRunRepository)) {
 			await replayWorkRunReports(this.config, this.track, this.log);
@@ -396,6 +409,7 @@ export class Runner {
 		await scoped?.checkpoint(wt, branch, base);
 		const setup = team.setup ?? [];
 		const prompt = buildPrompt({ detail, machine: workplace(team), setup, checks: team.checks ?? [], review: followup?.review, resume });
+		if (this.stopping) throw new Error(`stopped by ${this.#stop.signal.reason}`);
 		const engine = await this.#runEngine(team, prompt, wt, env, containerOptions?.env, model, scoped?.checkLine, slotClaimId, sandbox, key);
 		// The sampler sees the engine's tree once its process is gone, within one interval.
 		if (this.#peakSampling) {
@@ -407,6 +421,7 @@ export class Runner {
 		const checks = checkResults(team.checks ?? [], reports);
 		await scoped?.checks([...reports].flatMap(([name, passed]) =>
 			checks.some((check) => check.name === name) ? [{ name, passed }] : []));
+		if (engine.stopped) throw new Error(`stopped by ${this.#stop.signal.reason}`);
 		if (engine.timedOut) throw new Error(`engine timed out after ${team.engineTimeoutMinutes} minutes`);
 		if (engine.code !== 0) throw new Error(`engine exited ${engine.code}\n${tail(engine)}\n${tailErr(engine)}`);
 		if (scoped && checks.some((check) => check.passed !== true)) return { checks, engineCode: engine.code };
@@ -467,7 +482,7 @@ export class Runner {
 			};
 			return runContainerEngine({
 				cwd, argv, image: team.container.image, timeoutMs, log: this.log, validateOutcome, gitEnv,
-				model, packages, onStdoutLine,
+				model, packages, onStdoutLine, signal: this.#stop.signal,
 			});
 		}
 		// A local engine's tree is sampled while it runs, so peaks.json holds measurements,
@@ -478,6 +493,7 @@ export class Runner {
 			cwd,
 			env,
 			timeoutMs,
+			signal: this.#stop.signal,
 			onStdoutLine,
 			// `codex exec` prints its progress, and so each check as it finishes, on stderr. Those lines
 			// move only the check checkpoint; the results the runner acts on come from stdout.
@@ -707,6 +723,7 @@ export async function pollOnce(runner, { log = () => {} } = {}) {
 		log("nothing assigned");
 		return { outcome: "no-work", issue: null, run: null };
 	}
+	if (runner.stopping) return { outcome: "stopped", issue: null, run: null };
 	// The pickup count moves inside run(), once the claim is verified and never on a dry run.
 	const run = await runner.run(work);
 	return { outcome: "work", issue: work.detail?.key ?? null, run: machineRunOutcome(run) };
@@ -781,6 +798,21 @@ export async function main(argv = process.argv.slice(2), { env = process.env } =
 		return { code: 0, result };
 	}
 
+	// The first SIGINT or SIGTERM lets the current job end the way a failed one does: the engine's
+	// tree is killed, the issue goes back with a comment, the worktree and the slot claim go.
+	// A second one exits at once.
+	let stopSignal = null;
+	let wake = () => {};
+	const onSignal = (name) => {
+		if (stopSignal) process.exit(128 + osConstants.signals[name]);
+		stopSignal = name;
+		log(`${name}: stopping; the current job is reported and cleaned up first (send it again to exit now)`);
+		runner.stop(name);
+		wake();
+	};
+	const signalHandlers = ["SIGINT", "SIGTERM"].map((name) => [name, () => onSignal(name)]);
+	for (const [name, handler] of signalHandlers) process.on(name, handler);
+
 	let onceResult = null;
 	for (;;) {
 		try {
@@ -794,8 +826,20 @@ export async function main(argv = process.argv.slice(2), { env = process.env } =
 				onceResult = { ok: false, command: "poll", once: true, dryRun: args.dryRun, error: error.message };
 			}
 		}
-		if (args.once) break;
-		await sleep(config.pollSeconds * 1000);
+		if (args.once || stopSignal) break;
+		await new Promise((resolveSleep) => {
+			const timer = setTimeout(resolveSleep, config.pollSeconds * 1000);
+			wake = () => {
+				clearTimeout(timer);
+				resolveSleep();
+			};
+		});
+		if (stopSignal) break;
+	}
+	for (const [name, handler] of signalHandlers) process.off(name, handler);
+	if (stopSignal) {
+		log("runner stopped");
+		return { code: 128 + osConstants.signals[stopSignal], result: onceResult };
 	}
 	if (machine) console.log(JSON.stringify(onceResult));
 	return { code: onceResult?.ok === false ? 1 : 0, result: onceResult };

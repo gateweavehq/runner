@@ -253,7 +253,7 @@ MXC, which requires a compatible Windows device.
 ```
 node runner.mjs --once --dry-run   # one poll, prints what it would do, changes nothing
 node runner.mjs --once             # one poll and one issue at most
-node runner.mjs                    # poll forever (Ctrl-C stops; the current issue's worktree is removed)
+node runner.mjs                    # poll forever (Ctrl-C or SIGTERM stops: the current issue goes back to Todo with a comment, its worktree is removed; a second Ctrl-C exits at once)
 ```
 
 - **Pause**: create the file `pauseFile` names (empty is enough); the runner idles until it is

@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
+import { readFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -13,7 +14,7 @@ import { buildEnv } from "./env.mjs";
 import { ensureWorktree } from "./git.mjs";
 import { creatorAllowed, ownerOrAdminEmails, pickCandidates, statusMatches } from "./pick.mjs";
 import { engineArgv, parseCheckReports } from "./process.mjs";
-import { Runner } from "./runner.mjs";
+import { pollOnce, Runner } from "./runner.mjs";
 import { forbiddenEnvName, validateConfig, ConfigError } from "./config.mjs";
 import { parseSse, toolResult, TrackMcp } from "./track.mjs";
 import { GIB, SlotsGate } from "./slots.mjs";
@@ -585,6 +586,79 @@ if (mode !== "missing-report") console.log("RUNNER-SETUP: pass");
 		}
 	}
 });
+
+test("a stop kills the engine's tree, moves the issue back, removes the worktree and releases the claim", async (t) => {
+	const tmp = await mkdtemp(join(tmpdir(), "runner-stop-"));
+	t.after(() => rm(tmp, { recursive: true, force: true }));
+	const { repo } = await createBareRepo(tmp);
+	const pids = join(tmp, "pids.json");
+	const engine = join(tmp, "engine.mjs");
+	// The engine starts a child of its own, as Codex does, then waits to be stopped.
+	await writeFile(engine, `
+import { spawn } from "node:child_process";
+import { writeFileSync } from "node:fs";
+const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+writeFileSync(${JSON.stringify(pids)}, JSON.stringify([process.pid, child.pid]));
+setInterval(() => {}, 1000);
+`);
+	const track = fakeTrackForClaim("In Progress");
+	const released = [];
+	const slots = {
+		ownProcess: async () => ({ pid: process.pid, pidStartMs: null }),
+		acquire: async () => ({ admitted: true, claim: { id: "claim-1" }, reason: "capacity allows it" }),
+		release: async (id, options) => released.push([id, options]),
+	};
+	const runner = new Runner(runnerConfig(tmp), { track, log: () => {}, slots, runGh: async () => assert.fail("no pull request after a stop") });
+	const running = runner.run({
+		teamKey: "ENG",
+		team: {
+			...claimTeam, repo, base: "main", remote: "origin", engineTimeoutMinutes: 1,
+			todoStatus: "Todo", reviewStatus: "In Review",
+			engine: { command: [process.execPath, engine, "{prompt}"] },
+		},
+		detail: { key: "ENG-4", title: "Stop" },
+	});
+	let started;
+	for (let i = 0; i < 200 && !started; i++) {
+		started = await readFile(pids, "utf8").then(JSON.parse, () => null);
+		if (!started) await new Promise((r) => setTimeout(r, 50));
+	}
+	assert.ok(started, "the engine started");
+	runner.stop("SIGTERM");
+	assert.equal((await running).state, "failed");
+
+	const comments = track.calls.filter(([name]) => name === "add_comment").map(([, args]) => args.body);
+	assert.ok(comments.some((body) => body.includes("could not finish this issue: stopped by SIGTERM")), comments.join("\n---\n"));
+	const moves = track.calls.filter(([name]) => name === "update_issue").map(([, args]) => args.status);
+	assert.deepEqual(moves, ["In Progress", "Todo"]);
+	await assert.rejects(stat(join(tmp, "wt", "ENG-4")), { code: "ENOENT" });
+	assert.deepEqual(released, [["claim-1", { code: null }]]);
+	if (process.platform !== "win32") {
+		for (const pid of started) assert.equal(alive(pid), false, `process ${pid} is still running`);
+	}
+
+	// Once stopped, the runner takes no new work.
+	const before = track.calls.length;
+	runner.findWork = async () => ({ teamKey: "ENG", team: claimTeam, detail: { key: "ENG-5", title: "Next" } });
+	runner.paused = () => false;
+	runner.dailyCount = async () => 0;
+	assert.equal((await pollOnce(runner)).outcome, "stopped");
+	assert.equal(track.calls.length, before);
+});
+
+/** True while the process runs; a zombie waiting for its parent to read it counts as gone. */
+function alive(pid) {
+	try {
+		process.kill(pid, 0);
+	} catch {
+		return false;
+	}
+	try {
+		return !/^\d+ \(.*\) Z/.test(readFileSync(`/proc/${pid}/stat`, "utf8"));
+	} catch {
+		return true;
+	}
+}
 
 test("run publishes successful offline container changes and drops failed edits", {
 	skip: process.env.TRACK_RUNNER_DOCKER_TEST !== "1" && "requires Docker and a locally installed node:24-bookworm-slim image",
