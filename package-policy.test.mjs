@@ -146,6 +146,18 @@ test("derives bun.lock pins, skips workspace members and serves the same relay r
 	}
 });
 
+test("refuses a comma without a preceding value in a bun.lock collection", async () => {
+	for (const version of [1, 2]) {
+		const nested = `{"fixture": ["fixture@1.2.3", "", {"deps": [ \t , ]}, "${integrity}"]}`;
+		for (const packages of ["{,}", "{ \n , }", nested]) {
+			const lockText = `{"lockfileVersion": ${version}, "packages": ${packages},}`;
+			await assert.rejects(createPackageHandler({ kind: "bun", lockText }), /valid bun.lock/);
+		}
+		const lockText = `{"lockfileVersion": ${version}, "packages": {}, "notes": ["{,", "[,", {}, [], ],}`;
+		await createPackageHandler({ kind: "bun", lockText });
+	}
+});
+
 test("refuses bun.lock entries that are not plain public registry packages", async () => {
 	for (const [label, entry, message] of [
 		["git source", ["fixture@git+https://fixture.example/source#abc", {}, "abc"], /only public npm registry/],

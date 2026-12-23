@@ -111,7 +111,12 @@ function parseBunLock(text) {
 		if (char === ",") {
 			let next = i + 1;
 			while (/\s/.test(text[next] ?? "")) next++;
-			if (text[next] === "}" || text[next] === "]") continue;
+			if (text[next] === "}" || text[next] === "]") {
+				// Leave a comma in an otherwise empty collection for JSON.parse to reject.
+				let previous = i - 1;
+				while (/\s/.test(text[previous] ?? "")) previous--;
+				if (text[previous] !== "{" && text[previous] !== "[") continue;
+			}
 		}
 		out += char;
 	}
