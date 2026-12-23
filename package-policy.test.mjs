@@ -104,11 +104,14 @@ importers:
 });
 
 // Bun's text lockfile keeps trailing commas; a "}" or "]" inside a string must not be mistaken for one.
+// Version 3 adds configVersion and writes overrides as nested objects; package entries keep their shape.
 const bunLock = (packages, version = 2) => `{
-  "lockfileVersion": ${version},
+  "lockfileVersion": ${version},${version >= 3 ? `
+  "configVersion": 1,` : ""}
   "workspaces": {
     "": { "name": "workspace", "dependencies": { "fixture": "1.2.3", "note": "a, ]" }, },
-  },
+  },${version >= 3 ? `
+  "overrides": { "fixture@>=1.0.0 <1.2.3": { ".": "1.2.3", }, },` : ""}
   "packages": {
 ${Object.entries(packages).map(([key, value]) => `    ${JSON.stringify(key)}: ${JSON.stringify(value)},`).join("\n")}
   },
@@ -117,7 +120,7 @@ ${Object.entries(packages).map(([key, value]) => `    ${JSON.stringify(key)}: ${
 const bunEntry = ["fixture@1.2.3", "", { dependencies: {} }, integrity];
 
 test("derives bun.lock pins, skips workspace members and serves the same relay routes", async () => {
-	for (const version of [1, 2]) {
+	for (const version of [1, 2, 3]) {
 		const calls = [];
 		const handle = await createPackageHandler({
 			kind: "bun",
@@ -147,7 +150,7 @@ test("derives bun.lock pins, skips workspace members and serves the same relay r
 });
 
 test("refuses a comma without a preceding value in a bun.lock collection", async () => {
-	for (const version of [1, 2]) {
+	for (const version of [1, 2, 3]) {
 		const nested = `{"fixture": ["fixture@1.2.3", "", {"deps": [ \t , ]}, "${integrity}"]}`;
 		for (const packages of ["{,}", "{ \n , }", nested]) {
 			const lockText = `{"lockfileVersion": ${version}, "packages": ${packages},}`;
@@ -176,7 +179,7 @@ test("refuses bun.lock entries that are not plain public registry packages", asy
 	await assert.rejects(createPackageHandler({
 		kind: "bun", lockText: bunLock({ fixture: bunEntry, "parent/fixture": ["fixture@1.2.3", "", {}, sha512("other")] }),
 	}), /conflicting integrity/);
-	await assert.rejects(createPackageHandler({ kind: "bun", lockText: bunLock({ fixture: bunEntry }, 3) }), /version 1 or 2/);
+	await assert.rejects(createPackageHandler({ kind: "bun", lockText: bunLock({ fixture: bunEntry }, 4) }), /version 1, 2 or 3/);
 	await assert.rejects(createPackageHandler({ kind: "bun", lockText: "{ not json" }), /valid bun.lock/);
 	await assert.rejects(createPackageHandler({ kind: "yarn", lockText: "{}" }), /npm, pnpm and bun/);
 });

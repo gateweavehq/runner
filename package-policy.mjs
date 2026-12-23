@@ -130,8 +130,8 @@ function readBunPins(lockText, pins) {
 	} catch {
 		throw new Error("Package access requires a valid bun.lock");
 	}
-	if (!isRecord(lock) || ![1, 2].includes(lock.lockfileVersion) || !isRecord(lock.packages)) {
-		throw new Error("Package access requires bun.lock version 1 or 2");
+	if (!isRecord(lock) || ![1, 2, 3].includes(lock.lockfileVersion) || !isRecord(lock.packages)) {
+		throw new Error("Package access requires bun.lock version 1, 2 or 3");
 	}
 	for (const [installPath, entry] of Object.entries(lock.packages)) {
 		// A workspace member is ["name@workspace:path"] and grants no registry access, like npm's.

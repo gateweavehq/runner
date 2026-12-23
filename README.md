@@ -350,7 +350,7 @@ sets `BUN_CONFIG_MAX_HTTP_REQUESTS=8` so it stays under the relay's limit on par
 downloads from arbitrary hosts require a different setup.
 
 The relay supports npm lockfile versions 2 and 3, all documents in a pnpm version 9 lockfile, and
-`bun.lock` versions 1 and 2. A `bun.lock` may hold only packages from the default public npm
+`bun.lock` versions 1, 2 and 3. A `bun.lock` may hold only packages from the default public npm
 registry, besides its own workspace members: git, file, link and tarball sources and npm aliases
 are refused.
 Each tarball is limited to 64 MiB and verified in a temporary file outside the checkout before
