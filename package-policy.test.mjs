@@ -103,6 +103,72 @@ importers:
 	assert.deepEqual(Buffer.from(await response.arrayBuffer()), tarball);
 });
 
+// Bun's text lockfile keeps trailing commas; a "}" or "]" inside a string must not be mistaken for one.
+const bunLock = (packages, version = 2) => `{
+  "lockfileVersion": ${version},
+  "workspaces": {
+    "": { "name": "workspace", "dependencies": { "fixture": "1.2.3", "note": "a, ]" }, },
+  },
+  "packages": {
+${Object.entries(packages).map(([key, value]) => `    ${JSON.stringify(key)}: ${JSON.stringify(value)},`).join("\n")}
+  },
+}
+`;
+const bunEntry = ["fixture@1.2.3", "", { dependencies: {} }, integrity];
+
+test("derives bun.lock pins, skips workspace members and serves the same relay routes", async () => {
+	for (const version of [1, 2]) {
+		const calls = [];
+		const handle = await createPackageHandler({
+			kind: "bun",
+			lockText: bunLock({
+				fixture: bunEntry,
+				"other/fixture": bunEntry,
+				member: ["member@workspace:packages/member"],
+				"@scope/pkg": ["@scope/pkg@2.0.0", "", {}, integrity],
+			}, version),
+			async fetchImpl(url, options) {
+				calls.push({ url, options });
+				return new Response(tarball);
+			},
+		});
+		const pinned = { name: "fixture", version: "1.2.3", dist: { integrity, tarball: relay + tarPath } };
+		assert.deepEqual(await (await handle(get("/fixture/1.2.3"))).json(), pinned);
+		assert.equal((await handle(get("/@scope%2fpkg/2.0.0"))).status, 200);
+		assert.equal((await handle(get("/member"))).status, 404);
+		assert.equal((await handle(get("/fixture/1.2.4"))).status, 404);
+		assert.equal(calls.length, 0);
+		const response = await handle(get(tarPath));
+		assert.equal(response.status, 200);
+		assert.deepEqual(Buffer.from(await response.arrayBuffer()), tarball);
+		assert.equal(calls.length, 1);
+		assert.equal(calls[0].url, registry + tarPath);
+	}
+});
+
+test("refuses bun.lock entries that are not plain public registry packages", async () => {
+	for (const [label, entry, message] of [
+		["git source", ["fixture@git+https://fixture.example/source#abc", {}, "abc"], /only public npm registry/],
+		["tarball source", ["fixture@https://fixture.example/fixture.tgz", {}], /only public npm registry/],
+		["file source", ["fixture@file:../fixture", {}], /only public npm registry/],
+		["other registry", ["fixture@1.2.3", "https://packages.fixture.example/", {}, integrity], /only public npm registry/],
+		["missing metadata", ["fixture@1.2.3", "", null, integrity], /only public npm registry/],
+		["range, not a version", ["fixture@^1.2.3", "", {}, integrity], /unsupported name, version or integrity/],
+		["weak integrity", ["fixture@1.2.3", "", {}, "sha1-short"], /unsupported name, version or integrity/],
+	]) {
+		await assert.rejects(createPackageHandler({ kind: "bun", lockText: bunLock({ fixture: entry }) }), message, label);
+	}
+	await assert.rejects(createPackageHandler({
+		kind: "bun", lockText: bunLock({ alias: bunEntry }),
+	}), /npm aliases/);
+	await assert.rejects(createPackageHandler({
+		kind: "bun", lockText: bunLock({ fixture: bunEntry, "parent/fixture": ["fixture@1.2.3", "", {}, sha512("other")] }),
+	}), /conflicting integrity/);
+	await assert.rejects(createPackageHandler({ kind: "bun", lockText: bunLock({ fixture: bunEntry }, 3) }), /version 1 or 2/);
+	await assert.rejects(createPackageHandler({ kind: "bun", lockText: "{ not json" }), /valid bun.lock/);
+	await assert.rejects(createPackageHandler({ kind: "yarn", lockText: "{}" }), /npm, pnpm and bun/);
+});
+
 test("rejects external tarballs, unsupported source kinds, conflicting pins and invalid YAML", async () => {
 	for (const resolved of [
 		"file:fixture.tgz", "git+https://fixture.example/source", "http://registry.npmjs.org" + tarPath,

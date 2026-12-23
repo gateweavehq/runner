@@ -95,6 +95,59 @@ async function readPnpmPins(lockText, pins) {
 	}
 }
 
+/** Parse Bun's text lockfile: JSON that allows trailing commas, which are dropped outside strings. */
+function parseBunLock(text) {
+	let out = "";
+	let inString = false;
+	for (let i = 0; i < text.length; i++) {
+		const char = text[i];
+		if (inString) {
+			out += char;
+			if (char === "\\") out += text[++i] ?? "";
+			else if (char === '"') inString = false;
+			continue;
+		}
+		if (char === '"') inString = true;
+		if (char === ",") {
+			let next = i + 1;
+			while (/\s/.test(text[next] ?? "")) next++;
+			if (text[next] === "}" || text[next] === "]") continue;
+		}
+		out += char;
+	}
+	return JSON.parse(out);
+}
+
+function readBunPins(lockText, pins) {
+	let lock;
+	try {
+		lock = parseBunLock(lockText);
+	} catch {
+		throw new Error("Package access requires a valid bun.lock");
+	}
+	if (!isRecord(lock) || ![1, 2].includes(lock.lockfileVersion) || !isRecord(lock.packages)) {
+		throw new Error("Package access requires bun.lock version 1 or 2");
+	}
+	for (const [installPath, entry] of Object.entries(lock.packages)) {
+		// A workspace member is ["name@workspace:path"] and grants no registry access, like npm's.
+		if (Array.isArray(entry) && entry.length === 1 && typeof entry[0] === "string"
+			&& entry[0].lastIndexOf("@workspace:") > 0) continue;
+		// A registry package is [spec, registry, metadata, integrity]; git, file, link and tarball
+		// sources have another shape or a non-default registry, so they are refused.
+		if (!Array.isArray(entry) || entry.length !== 4 || typeof entry[0] !== "string" || entry[1] !== ""
+			|| !isRecord(entry[2])) {
+			throw new Error("Package access supports only public npm registry packages in bun.lock");
+		}
+		const spec = entry[0];
+		const separator = spec.lastIndexOf("@");
+		const name = spec.slice(0, separator);
+		if (separator < 1 || (installPath !== name && !installPath.endsWith("/" + name))) {
+			throw new Error("Package access does not support npm aliases or unresolved packages");
+		}
+		addPin(pins, name, spec.slice(separator + 1), entry[3]);
+	}
+}
+
 function buildMetadata(pins) {
 	const versionsByName = new Map();
 	for (const [path, { name, version, integrity }] of pins) {
@@ -182,7 +235,8 @@ export async function createPackageHandler({ kind, lockText, storageDir = tmpdir
 	const pins = new Map();
 	if (kind === "npm") readNpmPins(lockText, pins);
 	else if (kind === "pnpm") await readPnpmPins(lockText, pins);
-	else throw new Error("Package access supports npm and pnpm lockfiles");
+	else if (kind === "bun") readBunPins(lockText, pins);
+	else throw new Error("Package access supports npm, pnpm and bun lockfiles");
 	const metadata = buildMetadata(pins);
 	const spoolDir = await realpath(storageDir);
 	let requests = 0;

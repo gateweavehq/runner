@@ -336,19 +336,23 @@ container does not grant.
 
 ## Container package relay
 
-Set `container.packages` to `"npm"` for a root `package-lock.json` or `"pnpm"` for a root
-`pnpm-lock.yaml`. When using pnpm, run `npm ci` on the host first
-to install the runner's pinned YAML parser. The engine image needs its own npm or pnpm binary.
+Set `container.packages` to `"npm"` for a root `package-lock.json`, `"pnpm"` for a root
+`pnpm-lock.yaml` or `"bun"` for a root `bun.lock`. When using pnpm, run `npm ci` on the host first
+to install the runner's pinned YAML parser. The engine image needs its own npm, pnpm or Bun binary.
 
 The runner reads the committed lockfile before opening the per-run Docker network. The relay
 serves only versions present in that lockfile and verifies public npm tarball bytes against
 their pinned SHA-512 integrity before returning them. It sets `npm_config_registry` and
 `RUNNER_PACKAGE_REGISTRY` inside the engine. Use `npm ci --no-audit` or
 `pnpm install --frozen-lockfile --registry="$RUNNER_PACKAGE_REGISTRY" --network-concurrency=8`
-during setup. Private registries, dependency updates and
+or `bun install --frozen-lockfile` during setup. Bun reads `npm_config_registry`, and the runner
+sets `BUN_CONFIG_MAX_HTTP_REQUESTS=8` so it stays under the relay's limit on parallel downloads. Private registries, dependency updates and
 downloads from arbitrary hosts require a different setup.
 
-The relay supports npm lockfile versions 2 and 3 and all documents in a pnpm version 9 lockfile.
+The relay supports npm lockfile versions 2 and 3, all documents in a pnpm version 9 lockfile, and
+`bun.lock` versions 1 and 2. A `bun.lock` may hold only packages from the default public npm
+registry, besides its own workspace members: git, file, link and tarball sources and npm aliases
+are refused.
 Each tarball is limited to 64 MiB and verified in a temporary file outside the checkout before
 the runner streams it to the engine. A run has a total download limit of 512 MiB and 2,048
 upstream download attempts.

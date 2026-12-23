@@ -235,8 +235,8 @@ export function validateConfig(raw) {
 				throw new ConfigError(`teams.${key} does not support env.pass or env.set with container isolation`);
 			}
 			const packages = merged.container.packages;
-			if (packages !== undefined && packages !== "npm" && packages !== "pnpm") {
-				throw new ConfigError(`teams.${key}.container.packages must be "npm" or "pnpm"`);
+			if (packages !== undefined && !["npm", "pnpm", "bun"].includes(packages)) {
+				throw new ConfigError(`teams.${key}.container.packages must be "npm", "pnpm" or "bun"`);
 			}
 			if (merged.container.model !== undefined) {
 				const { name, maxRequests = 8 } = merged.container.model ?? {};

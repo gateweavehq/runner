@@ -190,9 +190,10 @@ export async function startContainerRelay({ docker, cwd, root, name, user, model
 	const modelEnv = token ? ["--env", "RUNNER_MODEL_TOKEN"] : [];
 	const relayEnv = token ? { RUNNER_MODEL_TOKEN: token } : {};
 	const packageEnv = packageHandler ? ["--env", "RUNNER_PACKAGES_ENABLED=1"] : [];
-	const packageConcurrency = packageKind === "npm"
-		? "npm_config_maxsockets"
-		: packageKind === "pnpm" ? "npm_config_network_concurrency" : undefined;
+	// Each package manager's own limit keeps it under the relay's cap on parallel downloads.
+	const packageConcurrency = {
+		npm: "npm_config_maxsockets", pnpm: "npm_config_network_concurrency", bun: "BUN_CONFIG_MAX_HTTP_REQUESTS",
+	}[packageKind];
 	let attached;
 	let networkPending = false;
 	let containerPending = false;
