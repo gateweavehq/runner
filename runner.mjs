@@ -422,9 +422,14 @@ export class Runner {
 		await scoped?.checks([...reports].flatMap(([name, passed]) =>
 			checks.some((check) => check.name === name) ? [{ name, passed }] : []));
 		if (engine.stopped) throw new Error(`stopped by ${this.#stop.signal.reason}`);
-		if (engine.timedOut) throw new Error(`engine timed out after ${team.engineTimeoutMinutes} minutes`);
-		// The engine's output stays in the local log: it can hold the commands the engine ran (invariant 6).
-		if (engine.code !== 0) throw Object.assign(new Error(`engine exited ${engine.code}`), { detail: `${tail(engine)}\n${tailErr(engine)}` });
+		const failure = engine.timedOut ? `engine timed out after ${team.engineTimeoutMinutes} minutes`
+			: engine.code !== 0 ? `engine exited ${engine.code}` : null;
+		if (failure) {
+			const kept = await this.#keepPartialWork({ wt, key, team, followup, scoped, gitOptions, branch, why: failure });
+			// The engine's output stays in the local log: it can hold the commands the engine ran (invariant 6).
+			const detail = engine.timedOut ? undefined : `${tail(engine)}\n${tailErr(engine)}`;
+			throw Object.assign(new Error(failure), { kept, ...(detail && { detail }) });
+		}
 		if (scoped && checks.some((check) => check.passed !== true)) return { checks, engineCode: engine.code };
 
 		const dirty = await git(wt, ["status", "--porcelain"], gitOptions);
@@ -445,6 +450,10 @@ export class Runner {
 			}
 			return { prUrl: record.prUrl, checks, engineTail: tail(engine), engineCode: engine.code };
 		}
+		// A clean worktree on top of a failed run's partial commit has nothing finished to publish.
+		if (!dirty.trim() && (await git(wt, ["log", "-1", `--format=%(trailers:key=${PARTIAL_TRAILER},valueonly)`], gitOptions)).trim()) {
+			return { prUrl: null, checks: [], engineTail: tail(engine), engineCode: engine.code, note: `the branch holds only partial work from an earlier attempt that did not finish` };
+		}
 		// A clean worktree can still contain commits from a run whose push or PR creation failed.
 		const commits = await git(wt, ["rev-list", "--count", `${base}..HEAD`], gitOptions);
 		if (commits.trim() === "0") {
@@ -458,6 +467,29 @@ export class Runner {
 			await writeReviewState(...this.#reviewStateKey(teamKey, key), { prUrl, branch, head, processedReviewIds: [] });
 		}
 		return { prUrl, checks, engineTail: tail(engine), engineCode: engine.code };
+	}
+
+	/**
+	 * After a failed or timed-out engine, commits what it changed to the local issue branch, so the
+	 * cleanup that follows does not throw up to an engine timeout of work away and the next attempt
+	 * starts from it (ensureWorktree reuses the branch). Nothing is pushed. Only a plain worktree
+	 * job keeps its edits: a container's edits are applied only after its checks, a scoped job keeps
+	 * its worktree for resume, and a review follow-up runs on a detached checkout.
+	 * Returns the branch name, or null when nothing was kept.
+	 */
+	async #keepPartialWork({ wt, key, team, followup, scoped, gitOptions, branch, why }) {
+		if (followup || scoped || team.isolation === "container" || team.isolation === "cloud") return null;
+		try {
+			if (!(await git(wt, ["status", "--porcelain"], gitOptions)).trim()) return null;
+			await git(wt, ["add", "-A"], gitOptions);
+			// --no-verify: hooks may refuse unfinished work, and this commit never leaves the machine.
+			await git(wt, ["commit", "--no-verify", "-m", `${key}: partial work (${why})`, "-m", `${PARTIAL_TRAILER}: yes`], gitOptions);
+			this.log(`${key}: kept the partial work in a local commit on ${branch}`);
+			return branch;
+		} catch (error) {
+			this.log(`${key}: could not keep the partial work: ${error.message}`);
+			return null;
+		}
 	}
 
 	async #runEngine(team, prompt, cwd, env, gitEnv, model, onStdoutLine, slotClaimId = null, sandbox = null, key = null) {
@@ -609,8 +641,11 @@ export class Runner {
 	async #fail({ key, team, error, followup, scoped }) {
 		this.log(`${key}: failed — ${error.message}${error.detail ? `\n${error.detail}` : ""}`);
 		try {
-			const body = scoped ? `The ${runnerNoun(team)} could not finish this issue. See the local runner log.` :
+			let body = scoped ? `The ${runnerNoun(team)} could not finish this issue. See the local runner log.` :
 				`The local runner could not finish this issue: ${String(error.message).slice(0, 800)}`;
+			if (error.kept) {
+				body += `\n\nIts partial work is kept in a local commit on branch \`${error.kept}\` on ${hostname()}, not pushed; the next attempt starts from it.`;
+			}
 			await this.track.call("add_comment", { workspace: this.config.workspace, key, body });
 			await this.#moveAndNote(key, followup ? team.reviewStatus : team.todoStatus);
 		} catch (commentError) {
@@ -698,6 +733,8 @@ function checkResults(checks, reports) {
 
 const checkMark = (c) => (c.passed === null ? "not reported" : c.passed ? "passed" : "FAILED");
 
+/** Marks a failed run's partial commit, which a later attempt continues but never publishes alone. */
+const PARTIAL_TRAILER = "Runner-Partial";
 const tail = (r) => (r.stdout ?? "").trim().split("\n").slice(-20).join("\n");
 const tailErr = (r) => (r.stderr ?? "").trim().split("\n").slice(-10).join("\n");
 
