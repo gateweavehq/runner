@@ -1,8 +1,8 @@
 // Tests for the runner's one-shot machine contract: node --test runner-cli.test.mjs
 
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { spawn, spawnSync } from "node:child_process";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -138,5 +138,32 @@ test("pollOnce maps the terminal outcomes a script branches on", async () => {
 	assert.deepEqual(await pollOnce(working), {
 		outcome: "work", issue: "ENG-1",
 		run: { state: "completed", prUrl: "https://github.com/acme/site/pull/1" },
+	});
+});
+
+test("SIGTERM ends the service loop between polls instead of waiting for the next one", { skip: process.platform === "win32" }, async () => {
+	await withConfig(async (dir, config) => {
+		// A long poll interval: without the handler the process would sleep through it.
+		const text = await readFile(config, "utf8");
+		await writeFile(config, text.replace(`workspace: "ws",`, `workspace: "ws",\n\tpollSeconds: 600,`));
+		const env = { ...process.env, RUNNER_CLI_TEST_KEY: "test-key" };
+		delete env.NO_DNA;
+		const child = spawn(process.execPath, [cli, "--config", config], { env, stdio: ["ignore", "pipe", "pipe"] });
+		let stdout = "";
+		child.stdout.setEncoding("utf8");
+		child.stdout.on("data", (chunk) => {
+			stdout += chunk;
+		});
+		const exited = new Promise((resolveExit) => child.on("close", (code, signal) => resolveExit({ code, signal })));
+		for (let i = 0; i < 200 && !/poll failed/.test(stdout); i++) await new Promise((r) => setTimeout(r, 50));
+		assert.match(stdout, /poll failed/);
+		const sent = Date.now();
+		child.kill("SIGTERM");
+		const { code, signal } = await exited;
+		assert.equal(signal, null, "the runner handled the signal");
+		assert.equal(code, 143);
+		assert.ok(Date.now() - sent < 10_000);
+		assert.match(stdout, /SIGTERM: stopping/);
+		assert.match(stdout, /runner stopped/);
 	});
 });

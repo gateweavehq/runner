@@ -114,7 +114,7 @@ async function discardContainer(docker, name) {
 
 /** Run a locally installed image with only committed source and no host credentials. */
 export async function runContainerEngine({
-	cwd, argv, image, timeoutMs, log, validateOutcome, gitEnv, model, packages, onStdoutLine,
+	cwd, argv, image, timeoutMs, log, validateOutcome, gitEnv, model, packages, onStdoutLine, signal,
 }) {
 	const uid = windows ? 65_532 : process.getuid();
 	const gid = windows ? 65_532 : process.getgid();
@@ -198,7 +198,7 @@ export async function runContainerEngine({
 		], relay?.engineEnv ? { env: { ...docker.env, ...relay.engineEnv } } : undefined);
 		const outcome = await runProcess({
 			argv: [...docker.argv, "start", "--attach", "--", name],
-			cwd: worktree, env: docker.env, timeoutMs, onStdoutLine,
+			cwd: worktree, env: docker.env, timeoutMs, onStdoutLine, signal,
 		});
 		await discardContainer(docker, name);
 		containerPending = false;
@@ -207,7 +207,7 @@ export async function runContainerEngine({
 			outcome.stderr = relay.redact(outcome.stderr);
 			if (outcome.code === 0 && !outcome.timedOut) relay.check();
 		}
-		if (outcome.code !== 0 || outcome.timedOut) return outcome;
+		if (outcome.code !== 0 || outcome.timedOut || outcome.stopped) return outcome;
 		await validateOutcome?.(outcome);
 
 		if (!(await lstat(checkout)).isDirectory()) throw new Error("container replaced the checkout root");
