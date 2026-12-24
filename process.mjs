@@ -37,8 +37,9 @@ function lineReader(onLine) {
  * Runs the engine's argv without a shell. Never throws on a nonzero exit:
  * the outcome is the result. Resolves { code, signal, timedOut, stdout, stderr }.
  * `onStdoutLine` and `onStderrLine` see each whole line of their stream as it arrives.
+ * An aborted `signal` kills the whole tree and resolves with `stopped: true`.
  */
-export function runProcess({ argv, cwd, env, timeoutMs = 20 * 60_000, onSpawn, onStdoutLine, onStderrLine }) {
+export function runProcess({ argv, cwd, env, timeoutMs = 20 * 60_000, signal, onSpawn, onStdoutLine, onStderrLine }) {
 	return new Promise((resolvePromise) => {
 		const [executable, ...args] = argv;
 		const child = spawn(executable, args, {
@@ -59,10 +60,22 @@ export function runProcess({ argv, cwd, env, timeoutMs = 20 * 60_000, onSpawn, o
 		let stdout = "";
 		let stderr = "";
 		let timedOut = false;
+		let stopped = false;
 		const timer = setTimeout(() => {
 			timedOut = true;
 			killTree(child);
 		}, timeoutMs);
+		const stop = () => {
+			stopped = true;
+			killTree(child);
+		};
+		if (signal?.aborted) stop();
+		else signal?.addEventListener("abort", stop, { once: true });
+		const settle = (result) => {
+			clearTimeout(timer);
+			signal?.removeEventListener("abort", stop);
+			resolvePromise({ ...result, stopped });
+		};
 		const stdoutLines = lineReader(onStdoutLine);
 		const stderrLines = lineReader(onStderrLine);
 		child.stdout.setEncoding("utf8");
@@ -75,14 +88,8 @@ export function runProcess({ argv, cwd, env, timeoutMs = 20 * 60_000, onSpawn, o
 			stderr = tailCap(stderr + text);
 			stderrLines(text);
 		});
-		child.on("error", (error) => {
-			clearTimeout(timer);
-			resolvePromise({ code: null, signal: null, timedOut, error: error.message, stdout, stderr });
-		});
-		child.on("close", (code, signal) => {
-			clearTimeout(timer);
-			resolvePromise({ code, signal, timedOut, stdout, stderr });
-		});
+		child.on("error", (error) => settle({ code: null, signal: null, timedOut, error: error.message, stdout, stderr }));
+		child.on("close", (code, exitSignal) => settle({ code, signal: exitSignal, timedOut, stdout, stderr }));
 	});
 }
 
