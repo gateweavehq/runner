@@ -423,7 +423,8 @@ export class Runner {
 			checks.some((check) => check.name === name) ? [{ name, passed }] : []));
 		if (engine.stopped) throw new Error(`stopped by ${this.#stop.signal.reason}`);
 		if (engine.timedOut) throw new Error(`engine timed out after ${team.engineTimeoutMinutes} minutes`);
-		if (engine.code !== 0) throw new Error(`engine exited ${engine.code}\n${tail(engine)}\n${tailErr(engine)}`);
+		// The engine's output stays in the local log: it can hold the commands the engine ran (invariant 6).
+		if (engine.code !== 0) throw Object.assign(new Error(`engine exited ${engine.code}`), { detail: `${tail(engine)}\n${tailErr(engine)}` });
 		if (scoped && checks.some((check) => check.passed !== true)) return { checks, engineCode: engine.code };
 
 		const dirty = await git(wt, ["status", "--porcelain"], gitOptions);
@@ -600,13 +601,13 @@ export class Runner {
 		if (!scoped && outcome.checks?.length) {
 			lines.push("", "Checks (run by the engine inside its sandbox):", ...outcome.checks.map((c) => `- ${checkMark(c)} \`${c.name}\``));
 		}
-		if (!scoped && outcome.engineTail) lines.push("", "Engine output (tail):", "```", outcome.engineTail.slice(-1500), "```");
+		if (outcome.engineTail) this.log(`${key}: engine output (tail):\n${outcome.engineTail}`);
 		await this.track.call("add_comment", { workspace: this.config.workspace, key, body: lines.join("\n") });
 		await this.#moveAndNote(key, outcome.prUrl ? team.reviewStatus : team.todoStatus);
 	}
 
 	async #fail({ key, team, error, followup, scoped }) {
-		this.log(`${key}: failed — ${error.message}`);
+		this.log(`${key}: failed — ${error.message}${error.detail ? `\n${error.detail}` : ""}`);
 		try {
 			const body = scoped ? `The ${runnerNoun(team)} could not finish this issue. See the local runner log.` :
 				`The local runner could not finish this issue: ${String(error.message).slice(0, 800)}`;

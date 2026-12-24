@@ -587,6 +587,49 @@ if (mode !== "missing-report") console.log("RUNNER-SETUP: pass");
 	}
 });
 
+test("engine output stays in the local log and never reaches a Track comment", async (t) => {
+	const tmp = await mkdtemp(join(tmpdir(), "runner-output-"));
+	t.after(() => rm(tmp, { recursive: true, force: true }));
+	const { repo } = await createBareRepo(tmp);
+	const marker = "ENGINE-RAN-secret-command";
+	const engine = join(tmp, "engine.mjs");
+	await writeFile(engine, `
+import { writeFileSync } from "node:fs";
+const [mode] = process.argv.slice(2);
+console.log("${marker} on stdout");
+console.error("${marker} on stderr");
+writeFileSync("c.txt", "three\\n");
+process.exit(mode === "fail" ? 1 : 0);
+`);
+	const track = fakeTrackForClaim("In Progress");
+	const logged = [];
+	const runner = new Runner(runnerConfig(tmp), {
+		track,
+		log: (line) => logged.push(line),
+		async runGh(executable, args) {
+			return { stdout: args[1] === "list" ? "[]" : "https://github.example/repo/pull/2" };
+		},
+	});
+	const run = (mode) => runner.run({
+		teamKey: "ENG",
+		team: {
+			...claimTeam, repo, base: "main", remote: "origin", engineTimeoutMinutes: 1,
+			todoStatus: "Todo", reviewStatus: "In Review",
+			engine: { command: [process.execPath, engine, mode, "{prompt}"] },
+		},
+		detail: { key: "ENG-3", title: "Output" },
+	});
+	const comments = () => track.calls.filter(([name]) => name === "add_comment").map(([, args]) => args.body);
+
+	await run("fail");
+	assert.ok(comments().some((body) => body.includes("engine exited 1")), comments().join("\n---\n"));
+	await run("pass");
+	assert.ok(comments().some((body) => body.includes("https://github.example/repo/pull/2")), comments().join("\n---\n"));
+	for (const body of comments()) assert.ok(!body.includes(marker), body);
+	assert.ok(logged.some((line) => line.includes(`${marker} on stderr`)), "the failure keeps the output in the local log");
+	assert.ok(logged.some((line) => line.includes(`${marker} on stdout`) && line.includes("engine output")), "a success keeps the output in the local log");
+});
+
 test("a stop kills the engine's tree, moves the issue back, removes the worktree and releases the claim", async (t) => {
 	const tmp = await mkdtemp(join(tmpdir(), "runner-stop-"));
 	t.after(() => rm(tmp, { recursive: true, force: true }));
