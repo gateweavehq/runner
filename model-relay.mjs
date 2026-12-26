@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { createModelHandler } from "./model-policy.mjs";
 import { MAX_TARBALL_BYTES } from "./package-policy.mjs";
 
-const relayImage = "node:24-bookworm-slim";
+const relayImage = "node:26-bookworm-slim";
 const relayUrl = "http://model-relay:8787";
 const requestBytes = 1024 * 1024;
 const frameBytes = 6 * requestBytes + 4096;

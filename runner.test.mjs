@@ -770,7 +770,7 @@ function alive(pid) {
 }
 
 test("run publishes successful offline container changes and drops failed edits", {
-	skip: process.env.TRACK_RUNNER_DOCKER_TEST !== "1" && "requires Docker and a locally installed node:24-bookworm-slim image",
+	skip: process.env.TRACK_RUNNER_DOCKER_TEST !== "1" && "requires Docker and a locally installed node:26-bookworm-slim image",
 }, async (t) => {
 	const tmp = await mkdtemp(join(tmpdir(), "runner-container-"));
 	t.after(() => rm(tmp, { recursive: true, force: true }));
@@ -823,7 +823,7 @@ console.log("RUNNER-CHECK: build = pass");
 				repo,
 				label: "go",
 				isolation: "container",
-				container: { image: "node:24-bookworm-slim" },
+				container: { image: "node:26-bookworm-slim" },
 				engine: { command: ["node", "engine.mjs", "{prompt}"] },
 				setup: ["node --version"],
 				checks: [{ name: "build", command: "node --version" }],
@@ -882,7 +882,7 @@ console.log("RUNNER-CHECK: build = pass");
 });
 
 test("run relays a container model stream without forwarding the provider key to the engine", {
-	skip: process.env.TRACK_RUNNER_DOCKER_TEST !== "1" && "requires Docker and a locally installed node:24-bookworm-slim image",
+	skip: process.env.TRACK_RUNNER_DOCKER_TEST !== "1" && "requires Docker and a locally installed node:26-bookworm-slim image",
 }, async (t) => {
 	const tmp = await mkdtemp(join(tmpdir(), "runner-model-"));
 	t.after(() => rm(tmp, { recursive: true, force: true }));
@@ -935,7 +935,7 @@ writeFileSync("b.txt", "container model relayed\\n");
 				repo,
 				label: "go",
 				isolation: "container",
-				container: { image: "node:24-bookworm-slim", model: { name: model, maxRequests: 1 } },
+				container: { image: "node:26-bookworm-slim", model: { name: model, maxRequests: 1 } },
 				engine: { command: ["node", "engine.mjs", "{prompt}"] },
 				engineTimeoutMinutes: 1,
 			},
@@ -1047,7 +1047,7 @@ function packageLock(manager, names, integrity) {
 }
 
 for (const [manager, flag, image] of [
-	["npm", "TRACK_RUNNER_DOCKER_TEST", "node:24-bookworm-slim"],
+	["npm", "TRACK_RUNNER_DOCKER_TEST", "node:26-bookworm-slim"],
 	["pnpm", "TRACK_RUNNER_PNPM_DOCKER_TEST", "gateweave-runner-pnpm-probe:12.4.2"],
 ]) {
 	test(`run installs committed ${manager} packages and rejects a package added only inside the container`, {
