@@ -17,7 +17,7 @@ The runner is licensed under the AGPL-3.0 and has one runtime dependency (`yaml`
 
 ## Quickstart
 
-You need Node 24, `git`, and `gh` signed in (`gh auth login`), plus a Track workspace and an
+You need Node 26, `git`, and `gh` signed in (`gh auth login`), plus a Track workspace and an
 engine on your `PATH` (`codex` or `claude`).
 
 ```sh
@@ -228,7 +228,7 @@ The machine needs `sbx` signed in (`sbx login`), on the `PATH` or named by `SBX`
 
 ## Setup (once)
 
-1. **Node 24** (`node --version`), `git`, and `gh` (authenticated: `gh auth login`).
+1. **Node 26** (`node --version`), `git`, and `gh` (authenticated: `gh auth login`).
 2. **An agent member in Track**: workspace settings, Agents — create one (for example
    `local-runner`), copy its key (`gwt_…`). It acts as itself, in that one workspace.
 3. **The key outside the engine's reach.** Start the runner from a terminal and enter the key
@@ -304,7 +304,7 @@ and external Git filters disabled in this mode. Use a trusted image containing t
 To enable the OpenAI Responses API for a container engine, set
 `container.model: { name: "gpt-6.2-sol", maxRequests: 8 }` in the team's configuration and
 give the host runner an `OPENAI_API_KEY`. The relay requires the locally installed
-`node:24-bookworm-slim` image and a Docker version that supports isolated internal bridges.
+`node:26-bookworm-slim` image and a Docker version that supports isolated internal bridges.
 The request limit defaults to eight per run. Failed upstream requests consume a slot.
 
 The engine receives `RUNNER_MODEL_BASE_URL` and the temporary `RUNNER_MODEL_TOKEN`. Requests
@@ -424,9 +424,9 @@ npm test
 ```
 
 Set `TRACK_RUNNER_DOCKER_TEST=1` to include the container integration tests with a
-local Docker daemon, host `tar` command, and the `node:24-bookworm-slim` image.
+local Docker daemon, host `tar` command, and the `node:26-bookworm-slim` image.
 Set `TRACK_RUNNER_PNPM_DOCKER_TEST=1` to also exercise pnpm with a local
-`gateweave-runner-pnpm-probe:12.4.2` image built from Node 24 with pnpm 12.4.2 installed.
+`gateweave-runner-pnpm-probe:12.4.2` image built from Node 26 with pnpm 12.4.2 installed.
 
 Covers the environment scrub, the configuration checks, candidate filtering, the prompt
 substitution, check-report parsing, status verification, dry-run quota, worktree reuse, SSE/JSON
