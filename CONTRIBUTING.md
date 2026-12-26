@@ -21,7 +21,7 @@ npm test          # every *.test.mjs, with node's built-in test runner
 
 `npm test` skips the Docker-backed tests and reports them as skipped. To include them, set
 `TRACK_RUNNER_DOCKER_TEST=1` (needs a local Docker daemon, the host `tar` command and the
-`node:24-bookworm-slim` image) and, for the pnpm relay, `TRACK_RUNNER_PNPM_DOCKER_TEST=1` (see
+`node:26-bookworm-slim` image) and, for the pnpm relay, `TRACK_RUNNER_PNPM_DOCKER_TEST=1` (see
 the README's Tests section). Run one file with `node --test runner.test.mjs`.
 
 The README explains what the runner does and how each feature fits together. Read its sections
