@@ -33,10 +33,10 @@ export function creatorAllowed(detail, allowedEmails) {
 }
 
 /**
- * Filters search_issues summaries down to candidates worth a get_issue. `team` is the team key the
- * search was scoped to; `label` the label the team requires; `pickupStatuses` names or keys.
+ * Filters search_issues summaries down to candidates worth a get_issue. The search is already scoped
+ * to one team; `label` the label the team requires; `pickupStatuses` names or keys.
  */
-export function pickCandidates({ issues, team, label, pickupStatuses }) {
+export function pickCandidates({ issues, label, pickupStatuses }) {
 	const wanted = new Set((pickupStatuses ?? []).map(norm));
 	return (issues ?? []).filter((issue) => {
 		if (!issue || typeof issue.key !== "string") return false;

@@ -12,11 +12,12 @@ first.
 
 ## Setup
 
-You need Node 24 and `git`. The runner has one dependency.
+You need Node 24 and `git`. The runner has one dependency at run time.
 
 ```sh
 npm ci
 npm test          # every *.test.mjs, with node's built-in test runner
+npm run lint      # finds mistakes; CI runs it too
 ```
 
 `npm test` skips the Docker-backed tests and reports them as skipped. To include them, set

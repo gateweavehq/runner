@@ -38,5 +38,7 @@ jobs:
       # its stale acceptance is deleted, while any new high path fails as unreviewed exposure.
       - name: Audit dependency policy
         run: npm run audit:dependencies
+      - name: Lint for mistakes
+        run: npm run lint
       - name: Run tests
         run: npm test

@@ -1,0 +1,33 @@
+{
+	"$schema": "./node_modules/oxlint/configuration_schema.json",
+	// Mistakes only: Oxlint's "correctness" group, with types. No style rules and no formatter.
+	"plugins": ["typescript", "unicorn", "oxc"],
+	"categories": { "correctness": "error" },
+	"options": { "typeAware": true },
+	"rules": {
+		"eslint/no-unreachable": "error",
+		"typescript/no-floating-promises": [
+			"error",
+			{
+				// node:test runs what these register; nothing waits for them.
+				"allowForKnownSafeCalls": [
+					{
+						"from": "package",
+						"package": "node:test",
+						"name": ["test", "describe", "it", "suite", "before", "after", "beforeEach", "afterEach"]
+					}
+				]
+			}
+		],
+		"typescript/no-misused-promises": "error",
+		"typescript/await-thenable": "error",
+		"typescript/no-misused-spread": "error",
+		"typescript/no-implied-eval": "error",
+		// Off: startsWith against an anchored regular expression is a matter of style.
+		"unicorn/prefer-string-starts-ends-with": "off",
+		// Off: the files declare no types, so the rule cannot tell that each array sorted holds strings.
+		"typescript/require-array-sort-compare": "off",
+		// Off: without declared types a value set to null first is read as always null or never.
+		"typescript/restrict-template-expressions": "off"
+	}
+}
