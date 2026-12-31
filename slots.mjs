@@ -83,7 +83,7 @@ function osProbe() {
 						],
 						{ timeout: 20_000 },
 					);
-					const [freeKb, totalKb] = stdout.trim().split(/\s+/).map(Number);
+					const [freeKb] = stdout.trim().split(/\s+/).map(Number);
 					if (Number.isFinite(freeKb)) commitAvailableBytes = freeKb * 1024;
 					commitCache = { at: Date.now(), value: commitAvailableBytes };
 				} catch {

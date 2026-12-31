@@ -303,7 +303,7 @@ test("samplePeak records the claim's own peak beside the class peak", async () =
 
 test("the report counts the advice, why jobs stay local, what enforce would hold, endings and peaks", async () => {
 	const { gate: g, state } = await gate({ mode: "advise" });
-	const run = async (task, route, { pid, peak, code = 0, low = false } = {}) => {
+	const run = async (task, route, { pid, peak, low = false } = {}) => {
 		state.available = low ? GIB6 : GIB20;
 		state.processes.set(pid, { startedAtMs: 1000 });
 		const { claim } = await g.acquire(heavy({ task, pid, pidStartMs: 1000, route, launcher: "runner" }));

@@ -9,9 +9,14 @@
   "scripts": {
     "prepare": "node scripts/secret-scan/install-hook.mjs",
     "test": "node --test \"*.test.mjs\"",
+    "lint": "oxlint --deny-warnings",
     "audit:dependencies": "node dependency-audit.mjs"
   },
   "dependencies": {
     "yaml": "2.9.1"
+  },
+  "devDependencies": {
+    "oxlint": "1.100.0",
+    "oxlint-tsgolint": "7.1.2000"
   }
 }

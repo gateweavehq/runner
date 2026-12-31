@@ -32,7 +32,9 @@ function validBranch(branch) {
 	return typeof branch === "string" && branch.length > 0 && branch.length <= 240 &&
 		branch !== "@" && !branch.startsWith("-") && !branch.endsWith(".") &&
 		!branch.includes("..") && !branch.includes("@{") &&
-		!/[\s~^:?*\[\\\x00-\x1f\x7f]/u.test(branch) &&
+		// Control characters are what this refuses, as git does.
+		// oxlint-disable-next-line no-control-regex
+		!/[\s~^:?*[\\\x00-\x1f\x7f]/u.test(branch) &&
 		branch.split("/").every((part) => part.length > 0 && !part.startsWith(".") && !part.endsWith(".lock"));
 }
 

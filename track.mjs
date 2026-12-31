@@ -63,7 +63,10 @@ export class TrackMcp {
 		this.#timeoutMs = timeoutMs;
 	}
 
-	/** Connects once; a failed handshake is forgotten so the next call tries again. */
+	/**
+	 * Connects once; a failed handshake is forgotten so the next call tries again.
+	 * @returns {Promise<void>}
+	 */
 	connect() {
 		this.#ready ??= this.#handshake().catch((error) => {
 			this.#ready = null;

@@ -35,8 +35,6 @@ const BASE_PASS = [
 	"PROCESSOR_ARCHITECTURE",
 ];
 
-const baseUpper = new Set(BASE_PASS.map((n) => n.toUpperCase()));
-
 /**
  * Builds the child environment.
  * `pass`: names copied from the runner's environment. `set`: literal values from the configuration.

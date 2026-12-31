@@ -52,6 +52,7 @@ function parseArgs(argv) {
 const reviewPrUrl = /^https:\/\/github\.com\/([a-z0-9-]+\/[a-z0-9_.-]+)\/pull\/([1-9][0-9]*)$/i;
 
 export class Runner {
+	/** @type {Promise<unknown> | null} */
 	#peakSampling = null;
 	#stop = new AbortController();
 
@@ -623,7 +624,7 @@ export class Runner {
 		}
 	}
 
-	async #finish({ key, team, detail, outcome, machine, started, scoped }) {
+	async #finish({ key, team, outcome, machine, started, scoped }) {
 		const minutes = Math.round((Date.now() - started) / 60000);
 		this.log(`${key}: finished in ${minutes} min — ${outcome.prUrl ?? outcome.note ?? "no pull request"}`);
 		const lines = [scoped ? `${runnerName(team)} finished in ${minutes} min.` :

@@ -15,7 +15,6 @@
 // Node 24, no dependencies.
 
 import { appendFile, mkdir } from "node:fs/promises";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { noDna } from "./env.mjs";

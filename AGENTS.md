@@ -33,13 +33,14 @@ Requirements: Node 24.
 
 | Command | Purpose |
 | --- | --- |
-| `npm ci` | Install the one dependency |
+| `npm ci` | Install the dependency and the linter |
 | `npm test` | Run every test with `node --test` |
+| `npm run lint` | Find mistakes with Oxlint (`.oxlintrc.json`) |
 | `npm run audit:dependencies` | Run the dependency audit policy gate |
 | `node --test <file>` | Run one test file |
 | `node runner.mjs --once --dry-run` | One poll that changes nothing (needs a config and a key) |
 
-There is no build step and no linter. Docker-backed tests run only with
+There is no build step. Docker-backed tests run only with
 `TRACK_RUNNER_DOCKER_TEST=1`; without it they are reported as skipped, which is not a pass.
 
 ## Invariants
@@ -64,7 +65,7 @@ These are load-bearing. Breaking one breaks users' security, usually silently.
 
 - Plain ES modules (`.mjs`), tabs, double quotes. No build step, no TypeScript.
 - Comments explain why, not what. Match the tone and density of the file you are editing.
-- Dependencies are pinned to exact versions; the runner has one.
+- Dependencies are pinned to exact versions; the runner has one at run time, and the linter for development.
 - Keep modules small and I/O at the edges: `pick.mjs` is pure so its rules are testable.
 
 ## Testing
