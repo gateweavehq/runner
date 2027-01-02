@@ -16,7 +16,7 @@ permissions:
 jobs:
   test:
     name: Tests (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.os == 'ubuntu-latest' && vars.CI_RUNNER == 'depot' && github.event.pull_request.head.repo.fork != true && 'depot-ubuntu-24.04-4' || matrix.os }}
     timeout-minutes: 10
     strategy:
       fail-fast: false
